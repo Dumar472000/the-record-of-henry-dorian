@@ -36,13 +36,13 @@ void push_text(SpriteBatchQueue& batch,
                ColorRGBA color,
                int scale = 1) noexcept;
 
-void push_wrapped_text(SpriteBatchQueue& batch,
-                       float x,
-                       float y,
-                       float max_width_px,
-                       std::string_view text,
-                       ColorRGBA color,
-                       int line_height_px = 10) noexcept;
+float push_wrapped_text(SpriteBatchQueue& batch,
+                        float x,
+                        float y,
+                        float max_width_px,
+                        std::string_view text,
+                        ColorRGBA color,
+                        int line_height_px = 10) noexcept;
 
 /// Renders an Undertale / A Short Hike style 1-2 line parchment speech slip at bottom center.
 void push_dialogue_slip(SpriteBatchQueue& batch,

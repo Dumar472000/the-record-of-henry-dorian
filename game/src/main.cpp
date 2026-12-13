@@ -342,6 +342,7 @@ int main(int argc, char* argv[]) {
     bool running = true;
     float master_volume = 0.65f;
     bool reload_shaders_req = false;
+    bool reset_req = false;
 
     while (running) {
         SDL_Event ev{};
@@ -354,6 +355,8 @@ int main(int argc, char* argv[]) {
                     case SDLK_ESCAPE:
                         if (slice.journal_open()) {
                             slice.set_journal_open(false);
+                        } else if (slice.firecraft().active) {
+                            slice.cancel_firecraft();
                         } else {
                             running = false;
                         }
@@ -411,12 +414,19 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (reset_req) {
+            reset_req = false;
+            slice.reset();
+            presenter.reset_visuals();
+        }
+
         const Uint64 now_ns = SDL_GetTicksNS();
         const double frame_dt = static_cast<double>(now_ns - last_ns) * 1e-9;
         last_ns = now_ns;
 
         const auto ticks = timestep.advance(frame_dt);
-        const dorian::input::ActionMask action_mask = poll_keyboard_actions();
+        const dorian::input::ActionMask action_mask =
+            tuner.wants_keyboard() ? 0U : poll_keyboard_actions();
         constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
         for (std::uint32_t t = 0; t < ticks; ++t) {
             input_state.advance_frame(action_mask, dt);
@@ -446,8 +456,13 @@ int main(int argc, char* argv[]) {
                              SDL_GPUTexture* swap_tex,
                              Uint32 /*w*/,
                              Uint32 /*h*/) {
-                tuner.render_overlay(
-                    cmd, swap_tex, slice, frame_params, master_volume, reload_shaders_req);
+                tuner.render_overlay(cmd,
+                                     swap_tex,
+                                     slice,
+                                     frame_params,
+                                     master_volume,
+                                     reload_shaders_req,
+                                     reset_req);
             };
         }
 

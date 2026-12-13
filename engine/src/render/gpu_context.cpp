@@ -77,38 +77,6 @@ std::optional<GpuContext> GpuContext::create(const WindowConfig& config, std::st
     return GpuContext(window, device);
 }
 
-bool GpuContext::render_clear_frame(float r, float g, float b, float a) noexcept {
-    if (device_ == nullptr || window_ == nullptr) {
-        return false;
-    }
-
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
-    if (cmd == nullptr) {
-        return false;
-    }
-
-    SDL_GPUTexture* swapchain_tex = nullptr;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &swapchain_tex, nullptr, nullptr)) {
-        SDL_CancelGPUCommandBuffer(cmd);
-        return false;
-    }
-
-    if (swapchain_tex != nullptr) {
-        SDL_GPUColorTargetInfo color_target{};
-        color_target.texture = swapchain_tex;
-        color_target.clear_color = SDL_FColor{r, g, b, a};
-        color_target.load_op = SDL_GPU_LOADOP_CLEAR;
-        color_target.store_op = SDL_GPU_STOREOP_STORE;
-
-        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color_target, 1, nullptr);
-        if (pass != nullptr) {
-            SDL_EndGPURenderPass(pass);
-        }
-    }
-
-    return SDL_SubmitGPUCommandBuffer(cmd);
-}
-
 std::string_view GpuContext::driver_name() const noexcept {
     if (device_ == nullptr) {
         return "none";

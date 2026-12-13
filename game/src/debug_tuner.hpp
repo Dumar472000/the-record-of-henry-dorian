@@ -23,15 +23,18 @@ public:
     void process_event(const SDL_Event& ev) noexcept;
     void toggle() noexcept { visible_ = !visible_; }
     [[nodiscard]] bool visible() const noexcept { return visible_; }
+    [[nodiscard]] bool wants_keyboard() const noexcept;
 
     void render_overlay(SDL_GPUCommandBuffer* cmd,
                         SDL_GPUTexture* swapchain_tex,
                         gameplay::Day5Slice& slice,
                         render::FrameParams& frame_params,
                         float& master_volume,
-                        bool& out_reload_shaders_requested) noexcept;
+                        bool& out_reload_shaders_requested,
+                        bool& out_reset_requested) noexcept;
 
 private:
+    SDL_GPUDevice* device_{nullptr};
     bool initialized_{false};
     bool visible_{false};
 };

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from generate_poc_sprites import (
+from terrain_tiles import (
     make_boulder,
     make_cliff_east_end,
     make_cliff_face,
@@ -246,7 +246,6 @@ def main() -> None:
     terrain_and_fx: dict[str, Image.Image] = {
         "snow_top_0": make_snow_tile(0),
         "snow_top_1": make_snow_tile(1),
-        "snow_warm": make_snow_tile(2),
         "snow_edge_n_0": make_snow_edge_north(0),
         "snow_edge_n_1": make_snow_edge_north(1),
         "snow_edge_e_0": make_snow_edge_east(0),

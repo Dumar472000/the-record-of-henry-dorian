@@ -84,6 +84,7 @@ struct AudioEngine::Impl {
     std::atomic<std::uint32_t> cue_fail{0U};
     std::atomic<std::uint32_t> cue_ignite{0U};
     std::atomic<std::uint32_t> cue_raven{0U};
+    std::atomic<std::uint32_t> cue_collapse{0U};
 
     // Audio-thread-only DSP state (never touched on main thread after start)
     std::uint32_t seen_step{0U};
@@ -95,6 +96,7 @@ struct AudioEngine::Impl {
     std::uint32_t seen_fail{0U};
     std::uint32_t seen_ignite{0U};
     std::uint32_t seen_raven{0U};
+    std::uint32_t seen_collapse{0U};
 
     FastNoise rng{};
     float wind_lfo_phase{0.0f};
@@ -180,19 +182,22 @@ struct AudioEngine::Impl {
         if (poll(cue_raven, seen_raven)) {
             spawn_burst(0.28f, 0.22f, 0.22f, 540.0f);
         }
+        if (poll(cue_collapse, seen_collapse)) {
+            spawn_burst(0.45f, 0.04f, 0.36f, 64.0f);
+        }
 
         for (ma_uint32 i = 0; i < frame_count; ++i) {
             const float white = rng.next_bipolar();
 
-            // 1. Alpine Blizzard Wind (state-variable bandpass noise + gust LFO)
+            // 1. Alpine Blizzard Wind (state-variable bandpass noise + gust LFO, clamped for SVF stability)
             wind_lfo_phase += dt * (0.14f + wind_exp * 0.22f);
             if (wind_lfo_phase >= 1.0f) wind_lfo_phase -= 1.0f;
             const float gust = 0.65f + 0.35f * std::sin(wind_lfo_phase * kTwoPi);
-            const float f_wind = (240.0f + wind_exp * 540.0f * gust) * kTwoPi * dt;
+            const float f_wind = std::min(0.35f, (240.0f + wind_exp * 540.0f * gust) * kTwoPi * dt);
             const float q_wind = 0.28f;
             const float hp = white - wind_bp2 - q_wind * wind_bp1;
-            wind_bp1 += f_wind * hp;
-            wind_bp2 += f_wind * wind_bp1;
+            wind_bp1 = std::clamp(wind_bp1 + f_wind * hp, -4.0f, 4.0f);
+            wind_bp2 = std::clamp(wind_bp2 + f_wind * wind_bp1, -4.0f, 4.0f);
             const float wind_sample = wind_bp1 * (0.045f + wind_exp * 0.14f) * gust;
 
             // 2. Crackling Campfire (warm low rumble + stochastic pops)
@@ -356,6 +361,7 @@ void AudioEngine::trigger_cues(const gameplay::Day5AudioCues& cues) noexcept {
     if (cues.flint_fail) impl_->cue_fail.fetch_add(1U, std::memory_order_relaxed);
     if (cues.fire_ignited) impl_->cue_ignite.fetch_add(1U, std::memory_order_relaxed);
     if (cues.raven_caw) impl_->cue_raven.fetch_add(1U, std::memory_order_relaxed);
+    if (cues.collapse_thud) impl_->cue_collapse.fetch_add(1U, std::memory_order_relaxed);
 }
 
 } // namespace dorian::audio

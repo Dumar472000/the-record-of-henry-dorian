@@ -43,6 +43,7 @@ bool DebugTuner::init(const render::GpuContext& gpu, SDL_GPUTextureFormat swapch
         return false;
     }
 
+    device_ = gpu.device();
     initialized_ = true;
     return true;
 #else
@@ -55,9 +56,13 @@ bool DebugTuner::init(const render::GpuContext& gpu, SDL_GPUTextureFormat swapch
 void DebugTuner::shutdown() noexcept {
 #ifdef DORIAN_ENABLE_IMGUI
     if (initialized_) {
+        if (device_ != nullptr) {
+            SDL_WaitForGPUIdle(device_);
+        }
         ImGui_ImplSDLGPU3_Shutdown();
         ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
+        device_ = nullptr;
         initialized_ = false;
     }
 #endif
@@ -65,11 +70,19 @@ void DebugTuner::shutdown() noexcept {
 
 void DebugTuner::process_event(const SDL_Event& ev) noexcept {
 #ifdef DORIAN_ENABLE_IMGUI
-    if (initialized_ && visible_) {
+    if (initialized_) {
         ImGui_ImplSDL3_ProcessEvent(&ev);
     }
 #else
     (void)ev;
+#endif
+}
+
+bool DebugTuner::wants_keyboard() const noexcept {
+#ifdef DORIAN_ENABLE_IMGUI
+    return initialized_ && visible_ && ImGui::GetIO().WantCaptureKeyboard;
+#else
+    return false;
 #endif
 }
 
@@ -78,7 +91,8 @@ void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
                                 gameplay::Day5Slice& slice,
                                 render::FrameParams& frame_params,
                                 float& master_volume,
-                                bool& out_reload_shaders_requested) noexcept {
+                                bool& out_reload_shaders_requested,
+                                bool& out_reset_requested) noexcept {
 #ifdef DORIAN_ENABLE_IMGUI
     if (!initialized_ || !visible_ || cmd == nullptr || swapchain_tex == nullptr) {
         return;
@@ -137,7 +151,7 @@ void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
             }
             ImGui::SameLine();
             if (ImGui::Button("Reset Day 5")) {
-                slice.reset();
+                out_reset_requested = true;
             }
         }
     }
@@ -162,6 +176,7 @@ void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
     (void)frame_params;
     (void)master_volume;
     (void)out_reload_shaders_requested;
+    (void)out_reset_requested;
 #endif
 }
 

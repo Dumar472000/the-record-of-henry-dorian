@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dorian/core/rng.hpp"
 #include "dorian/gameplay/companion.hpp"
 #include "dorian/gameplay/firecraft.hpp"
 #include "dorian/gameplay/survival.hpp"
@@ -87,6 +86,10 @@ public:
 
     [[nodiscard]] bool journal_open() const noexcept { return journal_open_; }
     void set_journal_open(bool open) noexcept { journal_open_ = open; }
+    void cancel_firecraft() noexcept {
+        firecraft_.active = false;
+        firecraft_.steady_sparks = 0;
+    }
 
     [[nodiscard]] std::string_view active_speaker() const noexcept { return active_speaker_; }
     [[nodiscard]] std::string_view active_dialogue_line() const noexcept { return active_line_; }
@@ -101,7 +104,6 @@ private:
     void update_context_prompt() noexcept;
 
     physics::ElevationGrid grid_{kGridCols, kGridRows, kTileSize, kTierHeightPx};
-    core::SeededRng rng_{0xD5A1F051898ULL};
 
     SurvivalTuning tuning_{};
     SurvivalState survival_{};

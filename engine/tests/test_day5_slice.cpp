@@ -110,3 +110,55 @@ TEST_CASE("Day5Slice headless playthrough: forage -> failed spark -> Hints -> Dh
     CHECK(slice.narrative().has_journal_entry("day5_first_fire"));
     CHECK(slice.narrative().journal().size() >= 3U);
 }
+
+TEST_CASE("Day5Slice collapse replenishes hollow tinder (zero soft-lock) and movement cancels firecraft") {
+    using dorian::input::Action;
+    using dorian::input::action_bit;
+    constexpr float kDt = 1.0f / 60.0f;
+
+    dorian::gameplay::Day5Slice slice;
+    dorian::input::InputState input;
+
+    // Collect lower-hollow bark & twigs
+    walk_toward(slice, input, slice.pickups()[0].pos.xy(), true);
+    input.advance_frame(action_bit(Action::Interact), kDt);
+    (void)slice.fixed_update(input, kDt);
+    input.advance_frame(0U, kDt);
+    (void)slice.fixed_update(input, kDt);
+
+    walk_toward(slice, input, slice.pickups()[1].pos.xy(), true);
+    input.advance_frame(action_bit(Action::Interact), kDt);
+    (void)slice.fixed_update(input, kDt);
+    input.advance_frame(0U, kDt);
+    (void)slice.fixed_update(input, kDt);
+    REQUIRE(slice.inventory().has_tinder());
+    REQUIRE(slice.pickups()[0].collected);
+    REQUIRE(slice.pickups()[1].collected);
+
+    // Cross the pine switchback & fallen log bridge up to the sheltered fire pit
+    walk_toward(slice, input, {290.0f, 352.0f}, true);
+    walk_toward(slice, input, {368.0f, 348.0f}, true);
+    walk_toward(slice, input, slice.fire_pos().xy() + dorian::math::Vec2{-18.0f, 8.0f}, true);
+    input.advance_frame(action_bit(Action::Interact), kDt);
+    (void)slice.fixed_update(input, kDt);
+    REQUIRE(slice.firecraft().active);
+
+    input.advance_frame(action_bit(Action::MoveLeft), kDt);
+    (void)slice.fixed_update(input, kDt);
+    CHECK_FALSE(slice.firecraft().active);
+    CHECK(slice.inventory().has_tinder());
+
+    // Force hypothermia collapse before lighting fire -> loose tinder drops, hollow pickups replenish!
+    slice.survival().warmth = 0.01f;
+    bool collapsed = false;
+    for (int i = 0; i < 60 && !collapsed; ++i) {
+        input.advance_frame(0U, kDt);
+        const auto cues = slice.fixed_update(input, kDt);
+        collapsed = cues.collapse_thud;
+    }
+    REQUIRE(collapsed);
+    CHECK_FALSE(slice.inventory().has_tinder());
+    CHECK_FALSE(slice.pickups()[0].collected);
+    CHECK_FALSE(slice.pickups()[1].collected);
+    CHECK(slice.collapse_fade() > 0.5f);
+}

@@ -60,7 +60,6 @@ bool Day5Presenter::init(const assets::SpriteAtlas& atlas, std::string& out_erro
 
     if (!req_sprite(atlas, "snow_top_0", ids_.snow_top_0, out_error)) return false;
     if (!req_sprite(atlas, "snow_top_1", ids_.snow_top_1, out_error)) return false;
-    if (!req_sprite(atlas, "snow_warm", ids_.snow_warm, out_error)) return false;
     if (!req_sprite(atlas, "snow_edge_n_0", ids_.snow_edge_n_0, out_error)) return false;
     if (!req_sprite(atlas, "snow_edge_n_1", ids_.snow_edge_n_1, out_error)) return false;
     if (!req_sprite(atlas, "snow_edge_e_0", ids_.snow_edge_e_0, out_error)) return false;
@@ -95,6 +94,12 @@ bool Day5Presenter::init(const assets::SpriteAtlas& atlas, std::string& out_erro
     }
 
     return true;
+}
+
+void Day5Presenter::reset_visuals() noexcept {
+    camera_initialized_ = false;
+    track_count_ = 0U;
+    track_cursor_ = 0U;
 }
 
 math::Vec2 Day5Presenter::compute_camera(const gameplay::Day5Slice& slice,
@@ -184,10 +189,17 @@ void Day5Presenter::sync_frame_params(const gameplay::Day5Slice& slice,
     params.dhurwin_radius_px = dhurwin_visible ? 36.0f : 1.0f;
     params.call_dhurwin_pulse = dhurwin_visible ? slice.companion().call_ripple : 0.0f;
 
-    params.warmth = slice.survival().warmth;
-    params.dread = slice.survival().dread;
     params.journal_open = slice.journal_open();
-    params.collapse_fade = slice.collapse_fade();
+    if (params.journal_open) {
+        // Keep open Sketchbook Journal parchment clean and free of frost/dread occlusion
+        params.warmth = 100.0f;
+        params.dread = 0.0f;
+        params.collapse_fade = 0.0f;
+    } else {
+        params.warmth = slice.survival().warmth;
+        params.dread = slice.survival().dread;
+        params.collapse_fade = slice.collapse_fade();
+    }
 }
 
 void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
@@ -392,7 +404,7 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
         {{504.0f, 244.0f, 24.0f}, false}, {{654.0f, 254.0f, 24.0f}, true},
         {{696.0f, 294.0f, 24.0f}, false}, {{518.0f, 166.0f, 36.0f}, true},
         {{602.0f, 152.0f, 36.0f}, false}, {{724.0f, 166.0f, 36.0f}, true},
-        {{392.0f, 324.0f, 24.0f}, false}, {{196.0f, 514.0f, 0.0f}, false},
+        {{392.0f, 308.0f, 24.0f}, false}, {{196.0f, 514.0f, 0.0f}, false},
     }};
     for (const auto& t : trees) {
         push_sprite(t.tall ? ids_.pine_tall : ids_.pine_small,
@@ -418,6 +430,14 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
                     render::SpriteFlags::CastContactShadow,
                     10.0f,
                     4.0f);
+    }
+
+    const std::array<math::Vec3, 6> sedge_tufts{{
+        {214.0f, 492.0f, 0.0f},  {288.0f, 466.0f, 0.0f},  {264.0f, 384.0f, 12.0f},
+        {454.0f, 314.0f, 24.0f}, {518.0f, 294.0f, 24.0f}, {612.0f, 192.0f, 36.0f},
+    }};
+    for (const auto& g : sedge_tufts) {
+        push_sprite(ids_.grass_tuft, g, render::RenderLayer::World);
     }
 
     // --- 4. Stone Fire Ring (Unlit -> Crackling Lit Campfire + Pass 2 Glow) ---

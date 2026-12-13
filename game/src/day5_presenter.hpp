@@ -21,6 +21,7 @@ public:
     static constexpr std::size_t kFootprintHistory = 20U;
 
     bool init(const assets::SpriteAtlas& atlas, std::string& out_error);
+    void reset_visuals() noexcept;
     void update_visuals(const gameplay::Day5Slice& slice, float dt_sec) noexcept;
 
     void build_batch(const gameplay::Day5Slice& slice,
@@ -77,7 +78,6 @@ private:
 
         assets::SpriteId snow_top_0{assets::kInvalidSprite};
         assets::SpriteId snow_top_1{assets::kInvalidSprite};
-        assets::SpriteId snow_warm{assets::kInvalidSprite};
         assets::SpriteId snow_edge_n_0{assets::kInvalidSprite};
         assets::SpriteId snow_edge_n_1{assets::kInvalidSprite};
         assets::SpriteId snow_edge_e_0{assets::kInvalidSprite};

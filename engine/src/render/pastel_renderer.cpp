@@ -613,6 +613,8 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
     const SDL_GPUViewport internal_vp{
         0.0f, 0.0f, static_cast<float>(kInternalWidth), static_cast<float>(kInternalHeight), 0.0f, 1.0f};
 
+    // Skip world/crayon/weather passes when viewing Henry's full-screen Sketchbook Journal
+    if (!(params.journal_open && journal_spread_tex_)) {
     // --- Pass 0: Monet Watercolor Backdrop -> world_target_ ---
     {
         SDL_GPUColorTargetInfo target{};
@@ -752,6 +754,7 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
 
         SDL_EndGPURenderPass(pass);
     }
+    } // end if (!(params.journal_open && journal_spread_tex_))
 
     // --- Pass 3: Emotional Palette LUT & Warmth Grading -> graded_target_ ---
     // Plus optional Journal Parchment Spread & crisp 480x270 Diegetic Pixel UI!
@@ -837,10 +840,7 @@ void PastelRenderer::encode_paper_pass(SDL_GPUCommandBuffer* cmd,
 
     const PaperUniforms u_paper{
         {params.paper_opacity, params.camera_pos.x, params.camera_pos.y, params.time_sec},
-        {params.warmth,
-         params.dread,
-         static_cast<float>(viewport.width),
-         static_cast<float>(viewport.height)},
+        {params.warmth, params.dread, params.collapse_fade, 0.0f},
     };
     SDL_PushGPUFragmentUniformData(cmd, 0, &u_paper, sizeof(u_paper));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

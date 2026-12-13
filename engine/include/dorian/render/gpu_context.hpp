@@ -29,9 +29,6 @@ public:
     GpuContext(GpuContext&& other) noexcept;
     GpuContext& operator=(GpuContext&& other) noexcept;
 
-    /// Renders a single clear-color frame using our Prussian Midnight (#181C32) wet-ink tone.
-    bool render_clear_frame(float r, float g, float b, float a) noexcept;
-
     [[nodiscard]] SDL_Window* window() const noexcept { return window_; }
     [[nodiscard]] SDL_GPUDevice* device() const noexcept { return device_; }
     [[nodiscard]] std::string_view driver_name() const noexcept;

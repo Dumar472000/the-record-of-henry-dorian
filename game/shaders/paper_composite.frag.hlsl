@@ -11,7 +11,7 @@ SamplerState uToothSamp : register(s2, space2);
 
 cbuffer PaperParams : register(b0, space3) {
     float4 uPaper;    // x=paper_opacity (0.14), y=cam_x, z=cam_y, w=time_sec
-    float4 uSurvival; // x=warmth (0..100), y=dread (0..100), z=viewport_w, w=viewport_h
+    float4 uSurvival; // x=warmth (0..100), y=dread (0..100), z=collapse_fade (0..1), w=unused
 };
 
 struct PSIn {
@@ -58,6 +58,13 @@ float4 main(PSIn input) : SV_Target0 {
         float vig = smoothstep(0.48 - dread_t * 0.18, 1.18, edge_dist + tremor + (0.5 - tooth) * 0.28);
         float3 prussian_ink = float3(24.0, 28.0, 50.0) / 255.0; // #181C32
         multiplied = lerp(multiplied, prussian_ink, vig * dread_t * 0.68);
+    }
+
+    // Soft watercolor Cold-Press Cream fade when Henry collapses in the snow
+    float collapse_t = saturate(uSurvival.z);
+    if (collapse_t > 0.001) {
+        float3 cold_cream = float3(237.0, 234.0, 225.0) / 255.0; // #EDEAE1
+        multiplied = lerp(multiplied, cold_cream, collapse_t * 0.92);
     }
 
     // Final guarantee: no pure #000000 or pure #FFFFFF anywhere on screen

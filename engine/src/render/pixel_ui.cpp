@@ -127,13 +127,13 @@ void push_text(SpriteBatchQueue& batch,
     }
 }
 
-void push_wrapped_text(SpriteBatchQueue& batch,
-                       float x,
-                       float y,
-                       float max_width_px,
-                       std::string_view text,
-                       ColorRGBA color,
-                       int line_height_px) noexcept {
+float push_wrapped_text(SpriteBatchQueue& batch,
+                        float x,
+                        float y,
+                        float max_width_px,
+                        std::string_view text,
+                        ColorRGBA color,
+                        int line_height_px) noexcept {
     const std::size_t max_chars = std::max<std::size_t>(8U, static_cast<std::size_t>(max_width_px / 6.0f));
     float cy = y;
     std::size_t pos = 0;
@@ -156,6 +156,7 @@ void push_wrapped_text(SpriteBatchQueue& batch,
         cy += static_cast<float>(line_height_px);
         pos = end;
     }
+    return cy;
 }
 
 void push_dialogue_slip(SpriteBatchQueue& batch,
@@ -244,10 +245,7 @@ void push_journal_pages(SpriteBatchQueue& batch,
         push_text(batch, px, py, e.title, e.is_foreshadowing_clue ? kEmberApricot : kAlpineBlue, 1);
         py += 10.0f;
         push_rect(batch, px, py - 2.0f, 120.0f, 1.0f, kLanternOchre);
-        push_wrapped_text(batch, px, py + 2.0f, 174.0f, e.body, kSepiaInk, 10);
-        // Advance vertically based on line count estimate
-        const std::size_t lines = (e.body.size() / 26U) + 2U;
-        py += static_cast<float>(lines * 10U + 10U);
+        py = push_wrapped_text(batch, px, py + 2.0f, 174.0f, e.body, kSepiaInk, 10) + 12.0f;
     }
 
     push_context_prompt(batch, "[Tab] Close Record");

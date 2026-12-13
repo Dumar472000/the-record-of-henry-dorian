@@ -99,7 +99,6 @@ void Day5Slice::build_basin_terrain() noexcept {
 void Day5Slice::reset() {
     build_basin_terrain();
 
-    rng_ = core::SeededRng{0xD5A1F051898ULL};
     tuning_ = SurvivalTuning{};
     survival_ = SurvivalState{};
     survival_.warmth = 68.0f;
@@ -130,7 +129,7 @@ void Day5Slice::reset() {
         {PickupKind::DeadfallTwigs, {254.0f, 446.0f, 0.0f}, false},
         {PickupKind::BirchBark, {178.0f, 366.0f, 12.0f}, false},
         {PickupKind::DeadfallTwigs, {368.0f, 354.0f, 12.0f}, false},
-        {PickupKind::BirchBark, {428.0f, 298.0f, 24.0f}, false},
+        {PickupKind::BirchBark, {406.0f, 304.0f, 24.0f}, false},
         {PickupKind::DeadfallTwigs, {524.0f, 302.0f, 24.0f}, false},
     }};
 
@@ -397,37 +396,43 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
             show_speech("Henry", "Nothing dry to burn yet. Need bark and twigs.", 3.2f);
         }
     } else if (firecraft_.active) {
-        FirecraftInput fin{};
-        fin.deep_breath_held = breath_held;
-        fin.dhurwin_guiding = comp_res.dhurwin_nearby;
-        fin.strike_just_pressed = interact_pressed;
-        fin.warmth = survival_.warmth;
-        fin.dread = survival_.dread;
+        // Allow Henry to stand up and step away at any time without losing tinder
+        if (input.move_axis().length_sq() > 0.01f) {
+            cancel_firecraft();
+            show_speech("Henry", "Not yet. Need a steadier spot.", 2.2f);
+        } else {
+            FirecraftInput fin{};
+            fin.deep_breath_held = breath_held;
+            fin.dhurwin_guiding = comp_res.dhurwin_nearby;
+            fin.strike_just_pressed = interact_pressed;
+            fin.warmth = survival_.warmth;
+            fin.dread = survival_.dread;
 
-        const auto fres = step_firecraft(firecraft_, inventory_, fin, dt_sec);
-        if (fres.failed_trembling) {
-            cues.flint_fail = true;
-            narrative_.set_flag("day5_failed_solo_fire", true);
-            show_speech("Henry", "My fingers won't bend around the flint.", 4.0f);
-        } else if (fres.spark_hit) {
-            cues.flint_spark = true;
-            show_speech("Dhurwin", "Good. Keep your palms cupped like a moth.", 2.5f);
-        } else if (fres.spark_missed) {
-            cues.flint_fail = true;
-        } else if (fres.ignited) {
-            cues.fire_ignited = true;
-            survival_.last_shelter_pos = {fire_pos_.x - 24.0f, fire_pos_.y + 8.0f, fire_pos_.z};
-            narrative_.set_flag("day5_first_fire_lit", true);
-            narrative_.record_journal_entry(narrative::JournalEntry{
-                "day5_first_fire",
-                narrative::StoryAct::ActII_TheHint,
-                "Dhurwin Mulyall",
-                "Fire caught on the third strike. He showed me how to hold my breath steady, "
-                "though he never once touched the stone. Odd - his tracks fade in fresh snow "
-                "before I can look back.",
-                true,
-            });
-            show_speech("Dhurwin", "There. Hold your hands near the cedar, Henry.", 5.5f);
+            const auto fres = step_firecraft(firecraft_, inventory_, fin, dt_sec);
+            if (fres.failed_trembling) {
+                cues.flint_fail = true;
+                narrative_.set_flag("day5_failed_solo_fire", true);
+                show_speech("Henry", "My fingers won't bend around the flint.", 4.0f);
+            } else if (fres.spark_hit) {
+                cues.flint_spark = true;
+                show_speech("Dhurwin", "Good. Keep your palms cupped like a moth.", 2.5f);
+            } else if (fres.spark_missed) {
+                cues.flint_fail = true;
+            } else if (fres.ignited) {
+                cues.fire_ignited = true;
+                survival_.last_shelter_pos = {fire_pos_.x - 24.0f, fire_pos_.y + 8.0f, fire_pos_.z};
+                narrative_.set_flag("day5_first_fire_lit", true);
+                narrative_.record_journal_entry(narrative::JournalEntry{
+                    "day5_first_fire",
+                    narrative::StoryAct::ActII_TheHint,
+                    "Dhurwin Mulyall",
+                    "Fire caught on the third strike. He showed me how to hold my breath steady, "
+                    "though he never once touched the stone. Odd - his tracks fade in fresh snow "
+                    "before I can look back.",
+                    true,
+                });
+                show_speech("Dhurwin", "There. Hold your hands near the cedar, Henry.", 5.5f);
+            }
         }
     }
 
@@ -445,8 +450,13 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
     henry_shivering_ = sres.shivering;
     if (sres.collapsed) {
         cues.collapse_thud = true;
-        firecraft_.active = false;
+        cancel_firecraft();
         inventory_.drop_loose_tinder();
+        // Guarantee zero soft-locks: replenish lower-hollow bark & twigs if fire is still unlit
+        if (!firecraft_.lit) {
+            pickups_[0].collected = false;
+            pickups_[1].collected = false;
+        }
         henry_pos_ = sres.respawn_pos;
         henry_prev_ = henry_pos_;
         collapse_fade_ = 1.0f;
