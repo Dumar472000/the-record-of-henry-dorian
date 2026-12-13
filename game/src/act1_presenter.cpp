@@ -64,18 +64,71 @@ bool Act1Presenter::init(const assets::SpriteAtlas& atlas, std::string& out_erro
     if (!req_sprite(atlas, "snowflake_lg", ids_.snowflake_lg, out_error)) return false;
 
     for (auto& s : snow_) {
-        s.x = rng_.range_float(0.0f, static_cast<float>(render::kInternalWidth));
-        s.y = rng_.range_float(0.0f, static_cast<float>(render::kInternalHeight));
+        s.x = rng_.range_float(-16.0f, static_cast<float>(render::kInternalWidth) + 16.0f);
+        s.y = rng_.range_float(-16.0f, static_cast<float>(render::kInternalHeight) + 16.0f);
         s.vx = rng_.range_float(-24.0f, -10.0f);
         s.vy = rng_.range_float(20.0f, 40.0f);
         s.large = rng_.next_float() < 0.34f;
     }
+    terrain_cached_ = false;
 
     return true;
 }
 
+void Act1Presenter::ensure_terrain_cache(const gameplay::Act1HollowScene& scene) const noexcept {
+    if (terrain_cached_) {
+        return;
+    }
+    constexpr int cols = gameplay::Act1HollowScene::kGridCols;
+    constexpr int rows = gameplay::Act1HollowScene::kGridRows;
+    for (int ty = 0; ty < rows; ++ty) {
+        for (int tx = 0; tx < cols; ++tx) {
+            auto& out = terrain_cache_[static_cast<std::size_t>(ty * cols + tx)];
+            out = TerrainCellVisual{};
+            if (!scene.is_playable_tile(tx, ty)) {
+                continue;
+            }
+            out.playable = true;
+            const auto cell = scene.grid().tile_at(tx, ty);
+            out.z = scene.grid().z_for_tier(cell.elevation);
+
+            const bool north_exists = scene.is_playable_tile(tx, ty - 1);
+            const bool east_exists = scene.is_playable_tile(tx + 1, ty);
+            const bool south_exists = scene.is_playable_tile(tx, ty + 1);
+            const std::uint8_t south_tier =
+                south_exists ? scene.grid().tile_at(tx, ty + 1).elevation : 0U;
+            const bool is_drop_edge = !south_exists || south_tier < cell.elevation;
+
+            if (!north_exists) {
+                out.north_edge_id = (tx % 2 == 0) ? ids_.snow_edge_n_0 : ids_.snow_edge_n_1;
+            }
+            if (!east_exists) {
+                out.east_edge_id = (ty % 2 == 0) ? ids_.snow_edge_e_0 : ids_.snow_edge_e_1;
+            }
+            out.top_id = ((tx * 7 + ty * 13) % 5 == 0) ? ids_.snow_top_1 : ids_.snow_top_0;
+
+            if (!east_exists && is_drop_edge) {
+                out.flank_rows = !south_exists ? 2U : 1U;
+            }
+            if (is_drop_edge) {
+                if (scene.is_stairs_tile(tx, ty) && south_exists) {
+                    out.stair_drop = true;
+                } else {
+                    const int cr = !south_exists ? 2 : 1;
+                    out.cliff_rows = static_cast<std::uint8_t>(cr);
+                    for (int c = 0; c < cr; ++c) {
+                        out.cliff_ids[c] = ids_.cliff_face[(tx + ty + c) % 3];
+                    }
+                }
+            }
+        }
+    }
+    terrain_cached_ = true;
+}
+
 void Act1Presenter::reset_visuals() noexcept {
     camera_initialized_ = false;
+    lookout_offset_ = {0.0f, -14.0f};
     track_count_ = 0U;
     track_cursor_ = 0U;
 }
@@ -85,35 +138,48 @@ math::Vec2 Act1Presenter::compute_camera(const gameplay::Act1HollowScene& scene,
     const math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
     const math::Vec2 screen = math::project_oblique(henry);
 
-    const auto cell = scene.grid().sample_world(henry.xy());
-    const bool lookout = physics::has_flag(cell.flags, physics::TileFlag::VantageLookout);
-    const float pan_x = lookout ? 22.0f : 0.0f;
-    const float pan_y = lookout ? -24.0f : -14.0f;
-
     const float world_w =
         static_cast<float>(gameplay::Act1HollowScene::kGridCols) * gameplay::Act1HollowScene::kTileSize;
     const float world_h =
         static_cast<float>(gameplay::Act1HollowScene::kGridRows) * gameplay::Act1HollowScene::kTileSize;
 
-    const float target_x =
-        std::clamp(screen.x - static_cast<float>(render::kInternalWidth) * 0.5f + pan_x,
-                   0.0f,
-                   world_w - static_cast<float>(render::kInternalWidth));
-    const float target_y =
-        std::clamp(screen.y - static_cast<float>(render::kInternalHeight) * 0.54f + pan_y,
-                   0.0f,
-                   world_h - static_cast<float>(render::kInternalHeight));
+    const float target_x = std::clamp(
+        screen.x - static_cast<float>(render::kInternalWidth) * 0.5f + lookout_offset_.x,
+        0.0f,
+        world_w - static_cast<float>(render::kInternalWidth));
+    const float target_y = std::clamp(
+        screen.y - static_cast<float>(render::kInternalHeight) * 0.54f + lookout_offset_.y,
+        0.0f,
+        world_h - static_cast<float>(render::kInternalHeight));
     return {target_x, target_y};
 }
 
-void Act1Presenter::update_visuals(const gameplay::Act1HollowScene& scene, float dt_sec) noexcept {
-    const math::Vec2 target_cam = compute_camera(scene, 1.0f);
+void Act1Presenter::update_visuals(const gameplay::Act1HollowScene& scene,
+                                   float dt_sec,
+                                   float alpha) noexcept {
+    const math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
+    const auto cell = scene.grid().sample_world(henry.xy());
+    const bool lookout = physics::has_flag(cell.flags, physics::TileFlag::VantageLookout);
+    const math::Vec2 target_lookout = lookout ? math::Vec2{22.0f, -24.0f} : math::Vec2{0.0f, -14.0f};
+    if (!camera_initialized_) {
+        lookout_offset_ = target_lookout;
+    } else {
+        const float lk = 1.0f - std::exp(-3.5f * std::max(0.0f, dt_sec));
+        lookout_offset_ = math::lerp(lookout_offset_, target_lookout, lk);
+    }
+
+    const math::Vec2 target_cam = compute_camera(scene, alpha);
     if (!camera_initialized_) {
         camera_pos_ = target_cam;
         last_track_pos_ = scene.henry_pos();
         camera_initialized_ = true;
+        for (auto& s : snow_) {
+            s.x = camera_pos_.x + rng_.range_float(-16.0f, static_cast<float>(render::kInternalWidth) + 16.0f);
+            s.y = camera_pos_.y + rng_.range_float(-16.0f, static_cast<float>(render::kInternalHeight) + 16.0f);
+        }
     } else {
-        camera_pos_ = math::lerp(camera_pos_, target_cam, std::min(1.0f, dt_sec * 5.0f));
+        const float k = 1.0f - std::exp(-10.0f * std::max(0.0f, dt_sec));
+        camera_pos_ = math::lerp(camera_pos_, target_cam, k);
     }
 
     if ((scene.henry_pos().xy() - last_track_pos_.xy()).length() >= 18.0f) {
@@ -124,15 +190,22 @@ void Act1Presenter::update_visuals(const gameplay::Act1HollowScene& scene, float
     }
 
     const float wind_mult = 0.85f + scene.wind_exposure() * 1.15f;
+    const float min_x = camera_pos_.x - 16.0f;
+    const float min_y = camera_pos_.y - 16.0f;
+    constexpr float kSpanW = static_cast<float>(render::kInternalWidth) + 32.0f;
+    constexpr float kSpanH = static_cast<float>(render::kInternalHeight) + 32.0f;
     for (auto& s : snow_) {
         s.x += (s.vx * wind_mult + std::sin(scene.elapsed_sec() * 1.8f + s.y * 0.05f) * 4.0f) * dt_sec;
         s.y += s.vy * dt_sec;
-        if (s.y > static_cast<float>(render::kInternalHeight) + 4.0f) {
-            s.y = -4.0f;
-            s.x = rng_.range_float(0.0f, static_cast<float>(render::kInternalWidth) + 32.0f);
+        if (s.x < min_x) {
+            s.x += kSpanW * std::ceil((min_x - s.x) / kSpanW);
+        } else if (s.x >= min_x + kSpanW) {
+            s.x -= kSpanW * std::ceil((s.x - (min_x + kSpanW)) / kSpanW);
         }
-        if (s.x < -6.0f) {
-            s.x += static_cast<float>(render::kInternalWidth) + 12.0f;
+        if (s.y < min_y) {
+            s.y += kSpanH * std::ceil((min_y - s.y) / kSpanH);
+        } else if (s.y >= min_y + kSpanH) {
+            s.y -= kSpanH * std::ceil((s.y - (min_y + kSpanH)) / kSpanH);
         }
     }
 }
@@ -142,9 +215,12 @@ void Act1Presenter::sync_frame_params(const gameplay::Act1HollowScene& scene,
                                       float alpha,
                                       float transition_fade) const noexcept {
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
+    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
+    const math::Vec2 cam_frac{cam.x - cam_int.x, cam.y - cam_int.y};
 
     params.time_sec = scene.elapsed_sec();
     params.camera_pos = cam;
+    params.camera_frac = scene.journal_open() ? math::Vec2{0.0f, 0.0f} : cam_frac;
     params.palette = render::ActPalette::Act1WhiteExpanse;
 
     // Zero warm crayon/pastel bloom in Act I (strict Art Bible isolation contrast!)
@@ -174,10 +250,11 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
     batch.clear();
 
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
+    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
 
     if (scene.journal_open()) {
         render::pixel_ui::push_journal_pages(batch, scene.narrative().journal());
-        batch.build(cam);
+        batch.build(cam_int);
         return;
     }
 
@@ -216,73 +293,57 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
         gameplay::Act1HollowScene::kGridRows - 1,
         static_cast<int>((cam.y + render::kInternalHeight) / gameplay::Act1HollowScene::kTileSize) + 5);
 
-    // --- 1. Stepped Oblique Snow Bowl Terrain + Icy Cliffs + Carved Steps ---
+    // --- 1. Stepped Oblique Snow Bowl Terrain + Icy Cliffs + Carved Steps (precomputed O(1) cache) ---
+    ensure_terrain_cache(scene);
+    constexpr int cols = gameplay::Act1HollowScene::kGridCols;
     for (int ty = min_ty; ty <= max_ty; ++ty) {
+        const float wy = static_cast<float>(ty) * gameplay::Act1HollowScene::kTileSize;
+        const std::size_t row_base = static_cast<std::size_t>(ty * cols);
         for (int tx = min_tx; tx <= max_tx; ++tx) {
-            if (!scene.is_playable_tile(tx, ty)) {
+            const auto& tc = terrain_cache_[row_base + static_cast<std::size_t>(tx)];
+            if (!tc.playable) {
                 continue;
             }
-            const auto cell = scene.grid().tile_at(tx, ty);
-            const float z = scene.grid().z_for_tier(cell.elevation);
             const float wx = static_cast<float>(tx) * gameplay::Act1HollowScene::kTileSize;
-            const float wy = static_cast<float>(ty) * gameplay::Act1HollowScene::kTileSize;
+            const float z = tc.z;
 
-            const bool north_exists = scene.is_playable_tile(tx, ty - 1);
-            const bool east_exists = scene.is_playable_tile(tx + 1, ty);
-            const bool south_exists = scene.is_playable_tile(tx, ty + 1);
-            const std::uint8_t south_tier =
-                south_exists ? scene.grid().tile_at(tx, ty + 1).elevation : 0U;
-            const bool is_drop_edge = !south_exists || south_tier < cell.elevation;
-
-            if (!north_exists) {
-                push_sprite((tx % 2 == 0) ? ids_.snow_edge_n_0 : ids_.snow_edge_n_1,
+            if (tc.north_edge_id != assets::kInvalidSprite) {
+                push_sprite(tc.north_edge_id,
                             {wx, wy - 10.0f, z},
                             render::RenderLayer::TerrainGround,
                             0.0f,
                             0.0f);
             }
-            if (!east_exists) {
-                push_sprite((ty % 2 == 0) ? ids_.snow_edge_e_0 : ids_.snow_edge_e_1,
+            if (tc.east_edge_id != assets::kInvalidSprite) {
+                push_sprite(tc.east_edge_id,
                             {wx + 14.0f, wy, z},
                             render::RenderLayer::TerrainGround,
                             0.0f,
                             0.0f);
-                if (is_drop_edge) {
-                    const int flank_rows = !south_exists ? 2 : 1;
-                    for (int c = 0; c < flank_rows; ++c) {
-                        push_sprite(ids_.cliff_east_end,
-                                    {wx + 12.0f, wy + 12.0f + static_cast<float>(c) * 16.0f, z},
-                                    render::RenderLayer::TerrainGround,
-                                    0.0f,
-                                    0.0f);
-                    }
-                }
             }
 
-            push_sprite(((tx * 7 + ty * 13) % 5 == 0) ? ids_.snow_top_1 : ids_.snow_top_0,
-                        {wx, wy, z},
-                        render::RenderLayer::TerrainGround,
-                        0.0f,
-                        0.0f);
+            push_sprite(tc.top_id, {wx, wy, z}, render::RenderLayer::TerrainGround, 0.0f, 0.0f);
 
-            if (is_drop_edge) {
-                const bool stairs = scene.is_stairs_tile(tx, ty) && south_exists;
-                if (stairs) {
-                    push_sprite(ids_.stone_steps,
-                                {wx, wy + 10.0f, z},
+            for (std::uint8_t c = 0U; c < tc.flank_rows; ++c) {
+                push_sprite(ids_.cliff_east_end,
+                            {wx + 12.0f, wy + 12.0f + static_cast<float>(c) * 16.0f, z},
+                            render::RenderLayer::TerrainGround,
+                            0.0f,
+                            0.0f);
+            }
+            if (tc.stair_drop) {
+                push_sprite(ids_.stone_steps,
+                            {wx, wy + 10.0f, z},
+                            render::RenderLayer::TerrainGround,
+                            0.0f,
+                            0.0f);
+            } else {
+                for (std::uint8_t c = 0U; c < tc.cliff_rows; ++c) {
+                    push_sprite(tc.cliff_ids[c],
+                                {wx, wy + 10.0f + static_cast<float>(c) * 16.0f, z},
                                 render::RenderLayer::TerrainGround,
                                 0.0f,
                                 0.0f);
-                } else {
-                    const int cliff_rows = !south_exists ? 2 : 1;
-                    for (int c = 0; c < cliff_rows; ++c) {
-                        const int v = (tx + ty + c) % 3;
-                        push_sprite(ids_.cliff_face[v],
-                                    {wx, wy + 10.0f + static_cast<float>(c) * 16.0f, z},
-                                    render::RenderLayer::TerrainGround,
-                                    0.0f,
-                                    0.0f);
-                    }
                 }
             }
         }
@@ -364,14 +425,8 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
                 scene.rabbit_harvested() ? render::ColorRGBA{0.84f, 0.88f, 0.94f, 0.82f}
                                          : render::ColorRGBA{1.0f, 1.0f, 1.0f, 1.0f});
 
-    // Jagged frost-encrusted alpine crags framing the snow bowl
-    const std::array<math::Vec3, 12> crags{{
-        {98.0f, 446.0f, 0.0f},  {114.0f, 526.0f, 0.0f}, {268.0f, 528.0f, 0.0f},
-        {422.0f, 494.0f, 0.0f}, {162.0f, 388.0f, 0.0f}, {442.0f, 396.0f, 0.0f},
-        {328.0f, 294.0f, 12.0f}, {508.0f, 326.0f, 12.0f}, {626.0f, 304.0f, 12.0f},
-        {504.0f, 184.0f, 24.0f}, {676.0f, 178.0f, 24.0f}, {702.0f, 232.0f, 24.0f},
-    }};
-    for (const auto& c : crags) {
+    // Jagged frost-encrusted alpine crags (single source of truth from Act1HollowScene)
+    for (const auto& c : scene.crags()) {
         push_sprite(ids_.ice_crag,
                     c,
                     render::RenderLayer::World,
@@ -408,7 +463,7 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
     }
 
     // --- 5. Playable Henry Dorian (Bare/Tattered Silhouette -> Torn Tarp & Bark Wraps) ---
-    const math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
+    math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
     assets::SpriteId h_id = scene.bare_state() ? ids_.henry_bare_idle : ids_.henry_wrap_idle;
     if (scene.firecraft().active) {
         h_id = ids_.henry_wrap_flint;
@@ -421,6 +476,7 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
         } else {
             h_id = step1 ? ids_.henry_wrap_walk_1 : ids_.henry_wrap_walk_0;
         }
+        henry.z += step1 ? 1.0f : 0.0f;
     }
 
     const std::uint8_t h_flags =
@@ -428,10 +484,10 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
         (scene.henry_facing_left() ? render::SpriteFlags::FlipX : render::SpriteFlags::None);
     push_sprite(h_id, henry, render::RenderLayer::World, 0.5f, 0.96f, h_flags, 8.0f, 3.5f);
 
-    // --- 6. Driving Blizzard Snow ---
+    // --- 6. World-Space Driving Blizzard Snow (zero sawtooth camera jitter!) ---
     for (const auto& s : snow_) {
         push_sprite(s.large ? ids_.snowflake_lg : ids_.snowflake_sm,
-                    {s.x + cam.x, s.y + cam.y, 0.0f},
+                    {s.x, s.y, 0.0f},
                     render::RenderLayer::Weather,
                     0.5f,
                     0.5f,
@@ -472,7 +528,8 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
         }
     }
 
-    batch.build(cam);
+    const float pad = static_cast<float>(render::kOverscanPad);
+    batch.build(cam_int, {pad, pad});
 }
 
 } // namespace dorian::game

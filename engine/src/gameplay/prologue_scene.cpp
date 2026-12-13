@@ -55,8 +55,45 @@ void PrologueScene::reset() {
     active_line_.reserve(160U);
     context_prompt_.reserve(96U);
 
+    guardrails_ = {{
+        {98.0f, 198.0f, 0.0f},
+        {186.0f, 198.0f, 0.0f},
+        {424.0f, 198.0f, 0.0f},
+        {516.0f, 198.0f, 0.0f},
+        {582.0f, 198.0f, 0.0f},
+    }};
+    bushes_ = {{
+        {72.0f, 192.0f, 0.0f},  {144.0f, 188.0f, 0.0f}, {252.0f, 190.0f, 0.0f},
+        {384.0f, 190.0f, 0.0f}, {474.0f, 188.0f, 0.0f}, {548.0f, 192.0f, 0.0f},
+        {122.0f, 294.0f, 0.0f}, {468.0f, 294.0f, 0.0f},
+    }};
+    trunk_tools_pos_ = {258.0f, 246.0f, 0.0f};
+    rebuild_obstacles();
+
     show_speech("Henry", "Flat shoulder. Cold gravel. Both right-side rims riding low.", 4.5f);
     update_context_prompt();
+}
+
+void PrologueScene::rebuild_obstacles() noexcept {
+    obstacle_count_ = 0U;
+    auto push_obs = [&](math::Vec2 center, math::Vec2 half) noexcept {
+        if (obstacle_count_ < kMaxObstacles) {
+            obstacles_[obstacle_count_++] = physics::SolidObstacle{center, half, 0U, 0U};
+        }
+    };
+
+    // Sabotaged sedan chassis & wheel base (tight around 84x52 oblique body)
+    push_obs({sedan_pos_.x, sedan_pos_.y - 6.0f}, {38.0f, 12.0f});
+
+    for (const auto& g : guardrails_) {
+        push_obs({g.x, g.y - 4.0f}, {17.0f, 6.0f});
+    }
+    for (const auto& b : bushes_) {
+        push_obs({b.x, b.y - 5.0f}, {14.0f, 7.0f});
+    }
+    if (trunk_items_found_ > 0) {
+        push_obs({trunk_tools_pos_.x, trunk_tools_pos_.y - 4.0f}, {15.0f, 7.0f});
+    }
 }
 
 void PrologueScene::show_speech(std::string_view speaker,
@@ -193,29 +230,11 @@ GameplayAudioCues PrologueScene::fixed_update(const input::InputState& input, fl
         if (move.x > 0.1f) henry_facing_left_ = false;
 
         constexpr float kWalkSpeedPx = 68.0f;
-        math::Vec2 candidate = henry_pos_.xy() + move * (kWalkSpeedPx * dt_sec);
-        candidate.x = std::clamp(candidate.x, 56.0f, kWorldWidth - 56.0f);
-        candidate.y = std::clamp(candidate.y, 192.0f, 286.0f);
-
-        // Keep Henry outside the sedan's solid chassis footprint
-        const float car_min_x = sedan_pos_.x - 36.0f;
-        const float car_max_x = sedan_pos_.x + 36.0f;
-        const float car_min_y = sedan_pos_.y - 16.0f;
-        const float car_max_y = sedan_pos_.y + 12.0f;
-        const bool inside_car = (candidate.x > car_min_x && candidate.x < car_max_x &&
-                                 candidate.y > car_min_y && candidate.y < car_max_y);
-        if (!inside_car) {
-            henry_pos_.x = candidate.x;
-            henry_pos_.y = candidate.y;
-        } else {
-            // Slide cleanly along X or Y axis
-            const bool slide_x_ok = !(candidate.x > car_min_x && candidate.x < car_max_x &&
-                                      henry_pos_.y > car_min_y && henry_pos_.y < car_max_y);
-            const bool slide_y_ok = !(henry_pos_.x > car_min_x && henry_pos_.x < car_max_x &&
-                                      candidate.y > car_min_y && candidate.y < car_max_y);
-            if (slide_x_ok) henry_pos_.x = candidate.x;
-            if (slide_y_ok) henry_pos_.y = candidate.y;
-        }
+        const math::Aabb2 road_bounds{52.0f, 188.0f, kWorldWidth - 52.0f, 290.0f};
+        const auto mres = physics::move_against_obstacles(
+            henry_pos_.xy(), {5.0f, 4.0f}, move * (kWalkSpeedPx * dt_sec), road_bounds, active_obstacles());
+        henry_pos_.x = mres.position.x;
+        henry_pos_.y = mres.position.y;
 
         henry_anim_t_ += dt_sec * 6.0f;
         step_timer_ += dt_sec;
@@ -224,6 +243,7 @@ GameplayAudioCues PrologueScene::fixed_update(const input::InputState& input, fl
             cues.gravel_step = true;
         }
     } else {
+        henry_anim_t_ = 0.0f;
         step_timer_ = 0.18f;
     }
 
@@ -259,6 +279,7 @@ GameplayAudioCues PrologueScene::fixed_update(const input::InputState& input, fl
                 crouch_timer_ = 0.55f;
                 cues.trunk_rummage = true;
                 ++trunk_items_found_;
+                rebuild_obstacles();
                 if (trunk_items_found_ == 1) {
                     show_speech("Henry", "Spare tire buried under folders and dry cleaning.", 3.5f);
                 } else if (trunk_items_found_ == 2) {

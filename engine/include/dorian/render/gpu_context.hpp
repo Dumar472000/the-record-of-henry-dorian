@@ -14,7 +14,8 @@ struct WindowConfig {
     int width{960};   // 2x clean integer scale of 480x270 internal FBO
     int height{540};
     bool hidden{false};
-    bool debug_gpu{true};
+    bool debug_gpu{false};
+    bool vsync{true};
 };
 
 /// Move-only RAII wrapper for SDL3 video + modern SDL_GPUDevice lifecycle.

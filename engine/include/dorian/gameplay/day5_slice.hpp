@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,11 @@ struct ForagePickup {
     bool collected{false};
 };
 
+struct PineProp {
+    math::Vec3 pos{};
+    bool tall{true};
+};
+
 /// Complete headless simulation of Phase 3 ("Day 5: The Hint") across a 960x640 Pine Basin.
 class Day5Slice {
 public:
@@ -36,6 +42,10 @@ public:
     static constexpr float kTileSize = 16.0f;
     static constexpr float kTierHeightPx = 12.0f;
     static constexpr std::size_t kPickupCount = 6U;
+    static constexpr std::size_t kPineCount = 18U;
+    static constexpr std::size_t kBoulderCount = 6U;
+    static constexpr std::size_t kSedgeCount = 6U;
+    static constexpr std::size_t kMaxObstacles = 36U;
 
     Day5Slice();
 
@@ -76,7 +86,18 @@ public:
 
     [[nodiscard]] math::Vec3 fire_pos() const noexcept { return fire_pos_; }
     [[nodiscard]] math::Vec3 shelter_pos() const noexcept { return shelter_pos_; }
+    [[nodiscard]] math::Vec3 shelter_spawn_pos() const noexcept { return shelter_spawn_pos_; }
     [[nodiscard]] math::Vec3 raven_pos() const noexcept { return raven_pos_; }
+    [[nodiscard]] const std::array<PineProp, kPineCount>& pines() const noexcept { return pines_; }
+    [[nodiscard]] const std::array<math::Vec3, kBoulderCount>& boulders() const noexcept {
+        return boulders_;
+    }
+    [[nodiscard]] const std::array<math::Vec3, kSedgeCount>& sedge_tufts() const noexcept {
+        return sedge_tufts_;
+    }
+    [[nodiscard]] std::span<const physics::SolidObstacle> active_obstacles() const noexcept {
+        return std::span<const physics::SolidObstacle>(obstacles_.data(), obstacle_count_);
+    }
 
     [[nodiscard]] bool journal_open() const noexcept { return journal_open_; }
     void set_journal_open(bool open) noexcept { journal_open_ = open; }
@@ -98,6 +119,7 @@ private:
     }
 
     void build_basin_terrain() noexcept;
+    void rebuild_obstacles() noexcept;
     void show_speech(std::string_view speaker, std::string_view line, float duration_sec) noexcept;
     void update_context_prompt() noexcept;
 
@@ -121,10 +143,17 @@ private:
     float henry_anim_t_{0.0f};
     float step_timer_{0.0f};
 
-    math::Vec3 fire_pos_{472.0f, 344.0f, 24.0f};
-    math::Vec3 shelter_pos_{156.0f, 476.0f, 0.0f};
-    math::Vec3 raven_pos_{220.0f, 420.0f, 12.0f};
+    math::Vec3 fire_pos_{472.0f, 286.0f, 24.0f};
+    math::Vec3 shelter_pos_{152.0f, 468.0f, 0.0f};
+    math::Vec3 shelter_spawn_pos_{172.0f, 490.0f, 0.0f};
+    math::Vec3 raven_pos_{216.0f, 386.0f, 12.0f};
     bool raven_cawed_{false};
+
+    std::array<PineProp, kPineCount> pines_{};
+    std::array<math::Vec3, kBoulderCount> boulders_{};
+    std::array<math::Vec3, kSedgeCount> sedge_tufts_{};
+    std::array<physics::SolidObstacle, kMaxObstacles> obstacles_{};
+    std::size_t obstacle_count_{0U};
 
     bool journal_open_{false};
     std::string active_speaker_;

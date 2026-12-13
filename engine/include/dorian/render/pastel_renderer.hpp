@@ -33,6 +33,7 @@ struct PastelAssetPaths {
 struct FrameParams {
     float time_sec{0.0f};
     math::Vec2 camera_pos{};
+    math::Vec2 camera_frac{}; // [0, 1) sub-pixel remainder for native-rate smooth pixel panning
 
     // Diegetic Pass 2 campfire & Dhurwin positions on the 480x270 internal canvas
     math::Vec2 fire_screen_px{240.0f, 150.0f};
@@ -105,6 +106,8 @@ private:
         GpuGraphicsPipeline texture_blit;
         GpuGraphicsPipeline paper_present;
         GpuGraphicsPipeline paper_capture;
+        GpuGraphicsPipeline ui_present;
+        GpuGraphicsPipeline ui_capture;
     };
 
     PastelRenderer() = default;
@@ -116,6 +119,8 @@ private:
     void encode_paper_pass(SDL_GPUCommandBuffer* cmd,
                            SDL_GPUTexture* target,
                            SDL_GPUGraphicsPipeline* pipeline,
+                           SDL_GPUGraphicsPipeline* ui_pipeline,
+                           const SpriteBatchQueue& batch,
                            const ViewportRect& viewport,
                            bool clear_letterbox,
                            const FrameParams& params) noexcept;
@@ -125,7 +130,8 @@ private:
     SDL_GPUTextureFormat swapchain_format_{SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM};
     ShaderPaths shader_paths_{};
 
-    // Offscreen 480x270 render targets
+    // Offscreen render targets (960x540 smooth watercolor sky + 482x272 crisp pixel world)
+    GpuTexture sky_target_;
     GpuTexture world_target_;
     GpuTexture crayon_target_;
     GpuTexture crayon_comp_target_;

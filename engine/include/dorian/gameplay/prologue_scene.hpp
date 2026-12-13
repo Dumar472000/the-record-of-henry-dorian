@@ -4,8 +4,12 @@
 #include "dorian/input/input_state.hpp"
 #include "dorian/math/vec.hpp"
 #include "dorian/narrative/narrative_state.hpp"
+#include "dorian/physics/oblique_world.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -17,6 +21,9 @@ public:
     static constexpr float kWorldWidth = 640.0f;
     static constexpr float kWorldHeight = 320.0f;
     static constexpr int kTrunkItemsTotal = 3;
+    static constexpr std::size_t kGuardrailCount = 5U;
+    static constexpr std::size_t kBushCount = 8U;
+    static constexpr std::size_t kMaxObstacles = 16U;
 
     PrologueScene();
 
@@ -39,6 +46,16 @@ public:
     [[nodiscard]] math::Vec3 front_tire_pos() const noexcept { return front_tire_pos_; }
     [[nodiscard]] math::Vec3 rear_tire_pos() const noexcept { return rear_tire_pos_; }
     [[nodiscard]] math::Vec3 trunk_pos() const noexcept { return trunk_pos_; }
+    [[nodiscard]] math::Vec3 trunk_tools_pos() const noexcept { return trunk_tools_pos_; }
+    [[nodiscard]] const std::array<math::Vec3, kGuardrailCount>& guardrails() const noexcept {
+        return guardrails_;
+    }
+    [[nodiscard]] const std::array<math::Vec3, kBushCount>& bushes() const noexcept {
+        return bushes_;
+    }
+    [[nodiscard]] std::span<const physics::SolidObstacle> active_obstacles() const noexcept {
+        return std::span<const physics::SolidObstacle>(obstacles_.data(), obstacle_count_);
+    }
 
     [[nodiscard]] bool inspected_front_tire() const noexcept { return inspected_front_tire_; }
     [[nodiscard]] bool inspected_rear_tire() const noexcept { return inspected_rear_tire_; }
@@ -72,6 +89,7 @@ private:
 
     void show_speech(std::string_view speaker, std::string_view line, float duration_sec) noexcept;
     void update_context_prompt() noexcept;
+    void rebuild_obstacles() noexcept;
 
     narrative::NarrativeState owned_narrative_{};
     narrative::NarrativeState* external_narrative_{nullptr};
@@ -91,6 +109,11 @@ private:
     math::Vec3 front_tire_pos_{354.0f, 240.0f, 0.0f};
     math::Vec3 rear_tire_pos_{292.0f, 240.0f, 0.0f};
     math::Vec3 trunk_pos_{268.0f, 224.0f, 0.0f};
+    math::Vec3 trunk_tools_pos_{258.0f, 246.0f, 0.0f};
+    std::array<math::Vec3, kGuardrailCount> guardrails_{};
+    std::array<math::Vec3, kBushCount> bushes_{};
+    std::array<physics::SolidObstacle, kMaxObstacles> obstacles_{};
+    std::size_t obstacle_count_{0U};
 
     bool inspected_front_tire_{false};
     bool inspected_rear_tire_{false};

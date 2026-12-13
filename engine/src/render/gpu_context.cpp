@@ -74,6 +74,15 @@ std::optional<GpuContext> GpuContext::create(const WindowConfig& config, std::st
         return std::nullopt;
     }
 
+    // Low-latency swapchain pacing: clean VSYNC by default (locks perfectly to 60/120/144/200Hz),
+    // or MAILBOX when uncapped benchmarking is requested.
+    (void)SDL_SetGPUAllowedFramesInFlight(device, 2);
+    if (!config.vsync &&
+        SDL_WindowSupportsGPUPresentMode(device, window, SDL_GPU_PRESENTMODE_MAILBOX)) {
+        (void)SDL_SetGPUSwapchainParameters(
+            device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX);
+    }
+
     return GpuContext(window, device);
 }
 

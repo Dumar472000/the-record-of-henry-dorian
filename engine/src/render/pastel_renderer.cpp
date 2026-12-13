@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <fstream>
@@ -29,6 +30,9 @@ constexpr int kMaxTextureDim = 8192;
 struct SkyUniforms {
     float time_parallax[4];
     float mist_color[4];
+    float shadow_tint[4];
+    float midtone_tint[4];
+    float highlight_tint[4];
 };
 
 struct SpriteVertUniforms {
@@ -52,23 +56,25 @@ struct GradeUniforms {
 struct PaperUniforms {
     float paper[4];
     float survival[4];
+    float camera_frac[4];
 };
 
 struct BlitUniforms {
     float tint_fade[4];
 };
 
-static_assert(sizeof(SkyUniforms) == 32);
+static_assert(sizeof(SkyUniforms) == 80);
 static_assert(sizeof(SpriteVertUniforms) == 16);
 static_assert(sizeof(CrayonUniforms) == 64);
 static_assert(sizeof(GradeUniforms) == 64);
-static_assert(sizeof(PaperUniforms) == 32);
+static_assert(sizeof(PaperUniforms) == 48);
 static_assert(sizeof(BlitUniforms) == 16);
 
 GradeUniforms palette_uniforms_for(ActPalette pal, const FrameParams& params) noexcept {
     GradeUniforms g{};
-    g.warm_center[0] = params.fire_screen_px.x / static_cast<float>(kInternalWidth);
-    g.warm_center[1] = params.fire_screen_px.y / static_cast<float>(kInternalHeight);
+    const float pad = static_cast<float>(kOverscanPad);
+    g.warm_center[0] = (params.fire_screen_px.x + pad) / static_cast<float>(kWorldTargetWidth);
+    g.warm_center[1] = (params.fire_screen_px.y + pad) / static_cast<float>(kWorldTargetHeight);
     g.warm_center[2] = 0.42f;
     g.warm_center[3] = params.fire_intensity;
 
@@ -377,17 +383,21 @@ std::optional<PastelRenderer> PastelRenderer::create(const GpuContext& gpu,
     r.shader_paths_ = discover_shader_paths();
 
     constexpr auto kInternalFmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    r.world_target_ =
-        create_render_target(r.device_, kInternalWidth, kInternalHeight, kInternalFmt, out_error);
+    constexpr std::uint32_t kSkyTargetW = static_cast<std::uint32_t>(kInternalWidth * 2);
+    constexpr std::uint32_t kSkyTargetH = static_cast<std::uint32_t>(kInternalHeight * 2);
+    r.sky_target_ = create_render_target(r.device_, kSkyTargetW, kSkyTargetH, kInternalFmt, out_error);
+    if (!r.sky_target_) return std::nullopt;
+    r.world_target_ = create_render_target(
+        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
     if (!r.world_target_) return std::nullopt;
-    r.crayon_target_ =
-        create_render_target(r.device_, kInternalWidth, kInternalHeight, kInternalFmt, out_error);
+    r.crayon_target_ = create_render_target(
+        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
     if (!r.crayon_target_) return std::nullopt;
-    r.crayon_comp_target_ =
-        create_render_target(r.device_, kInternalWidth, kInternalHeight, kInternalFmt, out_error);
+    r.crayon_comp_target_ = create_render_target(
+        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
     if (!r.crayon_comp_target_) return std::nullopt;
-    r.graded_target_ =
-        create_render_target(r.device_, kInternalWidth, kInternalHeight, kInternalFmt, out_error);
+    r.graded_target_ = create_render_target(
+        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
     if (!r.graded_target_) return std::nullopt;
 
     r.atlas_tex_ = load_png_texture(r.device_, assets.sprite_atlas_png, out_error);
@@ -519,7 +529,7 @@ bool PastelRenderer::build_pipelines(bool force_recompile,
                                        shader_paths_,
                                        "paper_composite",
                                        ShaderStage::Fragment,
-                                       3,
+                                       4,
                                        1,
                                        force_recompile,
                                        out_error);
@@ -549,6 +559,12 @@ bool PastelRenderer::build_pipelines(bool force_recompile,
     next.paper_capture =
         create_fullscreen_pipeline(device_, fs_vs.get(), paper_fs.get(), kInternalFmt, out_error);
     if (!next.paper_capture) return false;
+    next.ui_present = create_sprite_pipeline(
+        device_, sprite_vs.get(), sprite_fs.get(), swapchain_format_, out_error);
+    if (!next.ui_present) return false;
+    next.ui_capture =
+        create_sprite_pipeline(device_, sprite_vs.get(), sprite_fs.get(), kInternalFmt, out_error);
+    if (!next.ui_capture) return false;
 
     out_set = std::move(next);
     return true;
@@ -627,21 +643,35 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         }
     }
 
-    const SDL_GPUViewport internal_vp{
-        0.0f, 0.0f, static_cast<float>(kInternalWidth), static_cast<float>(kInternalHeight), 0.0f, 1.0f};
+    const SDL_GPUViewport sky_vp{0.0f,
+                                 0.0f,
+                                 static_cast<float>(kInternalWidth * 2),
+                                 static_cast<float>(kInternalHeight * 2),
+                                 0.0f,
+                                 1.0f};
+    const SDL_GPUViewport internal_vp{0.0f,
+                                      0.0f,
+                                      static_cast<float>(kWorldTargetWidth),
+                                      static_cast<float>(kWorldTargetHeight),
+                                      0.0f,
+                                      1.0f};
+    const float cam_ix = std::floor(params.camera_pos.x);
+    const float cam_iy = std::floor(params.camera_pos.y);
+    const float pad = static_cast<float>(kOverscanPad);
+    const GradeUniforms grade_cfg = palette_uniforms_for(params.palette, params);
 
     // Skip world/crayon/weather passes when viewing Henry's full-screen Sketchbook Journal
     if (!(params.journal_open && journal_spread_tex_)) {
-    // --- Pass 0: Monet Watercolor Backdrop -> world_target_ ---
+    // --- Pass 0: Smooth 960x540 Monet Watercolor Sky -> sky_target_ (continuous camera parallax!) ---
     {
         SDL_GPUColorTargetInfo target{};
-        target.texture = world_target_.get();
+        target.texture = sky_target_.get();
         target.load_op = SDL_GPU_LOADOP_DONT_CARE;
         target.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
         SDL_BindGPUGraphicsPipeline(pass, pipelines_.sky.get());
-        SDL_SetGPUViewport(pass, &internal_vp);
+        SDL_SetGPUViewport(pass, &sky_vp);
 
         const std::array<SDL_GPUTextureSamplerBinding, 2> bindings{{
             {sky_tex_.get(), linear_clamp_.get()},
@@ -652,16 +682,39 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         const SkyUniforms u_sky{
             {params.time_sec, params.camera_pos.x, params.camera_pos.y, 0.008f},
             {210.0f / 255.0f, 218.0f / 255.0f, 224.0f / 255.0f, 0.24f},
+            {grade_cfg.shadow_tint[0],
+             grade_cfg.shadow_tint[1],
+             grade_cfg.shadow_tint[2],
+             grade_cfg.shadow_tint[3]},
+            {grade_cfg.midtone_tint[0],
+             grade_cfg.midtone_tint[1],
+             grade_cfg.midtone_tint[2],
+             grade_cfg.midtone_tint[3]},
+            {grade_cfg.highlight_tint[0],
+             grade_cfg.highlight_tint[1],
+             grade_cfg.highlight_tint[2],
+             grade_cfg.highlight_tint[3]},
         };
         SDL_PushGPUFragmentUniformData(cmd, 0, &u_sky, sizeof(u_sky));
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+    }
 
-        // --- Pass 1a: Crisp Oblique Pixel-Art World (same render pass over watercolor sky!) ---
+    // --- Pass 1a: Crisp Oblique Pixel-Art World -> world_target_ (482x272 transparent alpha) ---
+    {
+        SDL_GPUColorTargetInfo target{};
+        target.texture = world_target_.get();
+        target.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
+        target.load_op = SDL_GPU_LOADOP_CLEAR;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
         const auto world_span = batch.world_span();
         if (world_span.index_count > 0U && vb_bytes > 0U) {
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.world_sprites.get());
-            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
-                                           static_cast<float>(kInternalHeight),
+            SDL_SetGPUViewport(pass, &internal_vp);
+            const SpriteVertUniforms u_vp{{static_cast<float>(kWorldTargetWidth),
+                                           static_cast<float>(kWorldTargetHeight),
                                            0.0f,
                                            0.0f}};
             SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
@@ -693,8 +746,8 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.crayon_sprites.get());
             SDL_SetGPUViewport(pass, &internal_vp);
 
-            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
-                                           static_cast<float>(kInternalHeight),
+            const SpriteVertUniforms u_vp{{static_cast<float>(kWorldTargetWidth),
+                                           static_cast<float>(kWorldTargetHeight),
                                            0.0f,
                                            0.0f}};
             SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
@@ -732,18 +785,18 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
 
         const CrayonUniforms u_crayon{
             {params.time_sec, 7.0f, params.crayon_jitter_scale, 0.65f},
-            {params.fire_screen_px.x,
-             params.fire_screen_px.y,
+            {params.fire_screen_px.x + pad,
+             params.fire_screen_px.y + pad,
              params.fire_radius_px,
              params.fire_intensity},
-            {params.dhurwin_screen_px.x,
-             params.dhurwin_screen_px.y,
+            {params.dhurwin_screen_px.x + pad,
+             params.dhurwin_screen_px.y + pad,
              params.dhurwin_radius_px,
              params.call_dhurwin_pulse},
-            {static_cast<float>(kInternalWidth),
-             static_cast<float>(kInternalHeight),
-             params.camera_pos.x,
-             params.camera_pos.y},
+            {static_cast<float>(kWorldTargetWidth),
+             static_cast<float>(kWorldTargetHeight),
+             cam_ix,
+             cam_iy},
         };
         SDL_PushGPUFragmentUniformData(cmd, 0, &u_crayon, sizeof(u_crayon));
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -752,8 +805,8 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         const auto weather_span = batch.weather_span();
         if (weather_span.index_count > 0U && vb_bytes > 0U) {
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.world_sprites.get());
-            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
-                                           static_cast<float>(kInternalHeight),
+            const SpriteVertUniforms u_vp{{static_cast<float>(kWorldTargetWidth),
+                                           static_cast<float>(kWorldTargetHeight),
                                            0.0f,
                                            0.0f}};
             SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
@@ -774,7 +827,7 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
     } // end if (!(params.journal_open && journal_spread_tex_))
 
     // --- Pass 3: Emotional Palette LUT & Warmth Grading -> graded_target_ ---
-    // Plus optional Journal Parchment Spread & crisp 480x270 Diegetic Pixel UI!
+    // (Unshifted crisp 480x270 Diegetic Pixel UI is drawn in Pass 4 so it never sub-pixel jitters!)
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = graded_target_.get();
@@ -795,30 +848,8 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.palette_grade.get());
             const SDL_GPUTextureSamplerBinding scene_bind{crayon_comp_target_.get(), point_clamp_.get()};
             SDL_BindGPUFragmentSamplers(pass, 0, &scene_bind, 1);
-            const GradeUniforms u_grade = palette_uniforms_for(params.palette, params);
-            SDL_PushGPUFragmentUniformData(cmd, 0, &u_grade, sizeof(u_grade));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &grade_cfg, sizeof(grade_cfg));
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-        }
-
-        // Draw crisp 480x270 diegetic pixel UI (dialogue slips, prompts, rhythm bar, journal ink)
-        const auto ui_span = batch.ui_span();
-        if (ui_span.index_count > 0U && vb_bytes > 0U) {
-            SDL_BindGPUGraphicsPipeline(pass, pipelines_.world_sprites.get());
-            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
-                                           static_cast<float>(kInternalHeight),
-                                           0.0f,
-                                           0.0f}};
-            SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
-
-            const SDL_GPUBufferBinding vb{vertex_buffer_.get(), 0};
-            const SDL_GPUBufferBinding ib{index_buffer_.get(), 0};
-            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-
-            const SDL_GPUTextureSamplerBinding atlas_bind{atlas_tex_.get(), point_clamp_.get()};
-            SDL_BindGPUFragmentSamplers(pass, 0, &atlas_bind, 1);
-
-            draw_clamped_span(pass, ui_span);
         }
         SDL_EndGPURenderPass(pass);
     }
@@ -827,6 +858,8 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
 void PastelRenderer::encode_paper_pass(SDL_GPUCommandBuffer* cmd,
                                        SDL_GPUTexture* target_tex,
                                        SDL_GPUGraphicsPipeline* pipeline,
+                                       SDL_GPUGraphicsPipeline* ui_pipeline,
+                                       const SpriteBatchQueue& batch,
                                        const ViewportRect& viewport,
                                        bool clear_letterbox,
                                        const FrameParams& params) noexcept {
@@ -848,19 +881,53 @@ void PastelRenderer::encode_paper_pass(SDL_GPUCommandBuffer* cmd,
                              1.0f};
     SDL_SetGPUViewport(pass, &vp);
 
-    const std::array<SDL_GPUTextureSamplerBinding, 3> bindings{{
+    const std::array<SDL_GPUTextureSamplerBinding, 4> bindings{{
         {graded_target_.get(), point_clamp_.get()},
         {paper_albedo_tex_.get(), linear_wrap_.get()},
         {paper_tooth_tex_.get(), linear_wrap_.get()},
+        {sky_target_.get(), linear_clamp_.get()},
     }};
     SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<Uint32>(bindings.size()));
 
+    const float frac_x = std::clamp(params.camera_frac.x, 0.0f, 0.999f);
+    const float frac_y = std::clamp(params.camera_frac.y, 0.0f, 0.999f);
     const PaperUniforms u_paper{
         {params.paper_opacity, params.camera_pos.x, params.camera_pos.y, params.time_sec},
-        {params.warmth, params.dread, params.collapse_fade, 0.0f},
+        {params.warmth, params.dread, params.collapse_fade, params.journal_open ? 1.0f : 0.0f},
+        {frac_x, frac_y, static_cast<float>(kInternalWidth), static_cast<float>(kInternalHeight)},
     };
     SDL_PushGPUFragmentUniformData(cmd, 0, &u_paper, sizeof(u_paper));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+
+    // Draw crisp unshifted 480x270 diegetic Pixel UI directly onto the integer viewport
+    const auto ui_span = batch.ui_span();
+    const std::size_t safe_verts = std::min(batch.vertices().size(), std::size_t{kMaxBatchSprites} * 4U);
+    const auto uploaded_index_count =
+        static_cast<std::uint32_t>(std::min(batch.indices().size(), (safe_verts / 4U) * 6U));
+    if (ui_pipeline != nullptr && ui_span.index_count > 0U &&
+        ui_span.first_index < uploaded_index_count) {
+        const std::uint32_t avail = uploaded_index_count - ui_span.first_index;
+        const std::uint32_t count = std::min(ui_span.index_count, avail);
+        if (count > 0U) {
+            SDL_BindGPUGraphicsPipeline(pass, ui_pipeline);
+            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
+                                           static_cast<float>(kInternalHeight),
+                                           0.0f,
+                                           0.0f}};
+            SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
+
+            const SDL_GPUBufferBinding vb{vertex_buffer_.get(), 0};
+            const SDL_GPUBufferBinding ib{index_buffer_.get(), 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+
+            const SDL_GPUTextureSamplerBinding atlas_bind{atlas_tex_.get(), point_clamp_.get()};
+            SDL_BindGPUFragmentSamplers(pass, 0, &atlas_bind, 1);
+
+            SDL_DrawGPUIndexedPrimitives(pass, count, 1, ui_span.first_index, 0, 0);
+        }
+    }
+
     SDL_EndGPURenderPass(pass);
 }
 
@@ -888,7 +955,14 @@ bool PastelRenderer::render_to_swapchain(const SpriteBatchQueue& batch,
         encode_scene_passes(cmd, batch, params);
         const ViewportRect vp =
             compute_integer_viewport(static_cast<int>(swap_w), static_cast<int>(swap_h));
-        encode_paper_pass(cmd, swapchain_tex, pipelines_.paper_present.get(), vp, true, params);
+        encode_paper_pass(cmd,
+                          swapchain_tex,
+                          pipelines_.paper_present.get(),
+                          pipelines_.ui_present.get(),
+                          batch,
+                          vp,
+                          true,
+                          params);
         if (debug_overlay) {
             debug_overlay(cmd, swapchain_tex, swap_w, swap_h);
         }
@@ -930,7 +1004,14 @@ bool PastelRenderer::capture_to_png(const SpriteBatchQueue& batch,
 
     encode_scene_passes(cmd, batch, params);
     const ViewportRect vp{0, 0, static_cast<int>(cap_w), static_cast<int>(cap_h), clamped_scale};
-    encode_paper_pass(cmd, cap_tex.get(), pipelines_.paper_capture.get(), vp, false, params);
+    encode_paper_pass(cmd,
+                      cap_tex.get(),
+                      pipelines_.paper_capture.get(),
+                      pipelines_.ui_capture.get(),
+                      batch,
+                      vp,
+                      false,
+                      params);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureRegion src_region{};

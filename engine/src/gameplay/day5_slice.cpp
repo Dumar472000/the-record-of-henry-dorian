@@ -106,13 +106,14 @@ void Day5Slice::reset() {
     survival_.hunger = 64.0f;
     survival_.dread = 32.0f;
 
-    shelter_pos_ = {160.0f, 474.0f, 0.0f};
+    shelter_pos_ = {152.0f, 468.0f, 0.0f};
+    shelter_spawn_pos_ = {172.0f, 490.0f, 0.0f};
     fire_pos_ = {472.0f, 286.0f, 24.0f};
     raven_pos_ = {216.0f, 386.0f, 12.0f};
     raven_cawed_ = false;
 
-    survival_.last_shelter_pos = shelter_pos_;
-    henry_pos_ = {168.0f, 482.0f, 0.0f};
+    survival_.last_shelter_pos = shelter_spawn_pos_;
+    henry_pos_ = shelter_spawn_pos_;
     henry_prev_ = henry_pos_;
     henry_facing_left_ = false;
     henry_moving_ = false;
@@ -164,8 +165,65 @@ void Day5Slice::reset() {
     elapsed_sec_ = 0.0f;
     collapse_fade_ = 0.0f;
 
+    pines_ = {{
+        {{102.0f, 452.0f, 0.0f}, true},   {{290.0f, 520.0f, 0.0f}, false},
+        {{124.0f, 540.0f, 0.0f}, true},   {{374.0f, 456.0f, 0.0f}, true},
+        {{136.0f, 344.0f, 12.0f}, true},  {{244.0f, 336.0f, 12.0f}, false},
+        {{402.0f, 386.0f, 12.0f}, true},  {{506.0f, 366.0f, 12.0f}, false},
+        {{356.0f, 258.0f, 24.0f}, true},  {{444.0f, 246.0f, 24.0f}, true},
+        {{504.0f, 244.0f, 24.0f}, false}, {{654.0f, 254.0f, 24.0f}, true},
+        {{696.0f, 294.0f, 24.0f}, false}, {{518.0f, 166.0f, 36.0f}, true},
+        {{602.0f, 152.0f, 36.0f}, false}, {{724.0f, 166.0f, 36.0f}, true},
+        {{372.0f, 316.0f, 24.0f}, false}, {{196.0f, 514.0f, 0.0f}, false},
+    }};
+    boulders_ = {{
+        {244.0f, 488.0f, 0.0f},  {312.0f, 396.0f, 12.0f}, {354.0f, 292.0f, 24.0f},
+        {598.0f, 286.0f, 24.0f}, {552.0f, 182.0f, 36.0f}, {676.0f, 188.0f, 36.0f},
+    }};
+    sedge_tufts_ = {{
+        {214.0f, 492.0f, 0.0f},  {288.0f, 466.0f, 0.0f},  {264.0f, 384.0f, 12.0f},
+        {454.0f, 314.0f, 24.0f}, {518.0f, 294.0f, 24.0f}, {612.0f, 192.0f, 36.0f},
+    }};
+    rebuild_obstacles();
+
     show_speech("Henry", "Cold enough to crack teeth. Dry bark first, then higher ground.", 5.0f);
     update_context_prompt();
+}
+
+void Day5Slice::rebuild_obstacles() noexcept {
+    obstacle_count_ = 0U;
+    auto push_obs = [&](math::Vec2 center, math::Vec2 half, std::uint8_t tier) noexcept {
+        if (obstacle_count_ < kMaxObstacles) {
+            obstacles_[obstacle_count_++] = physics::SolidObstacle{center, half, tier, tier};
+        }
+    };
+
+    // Fallen spruce windbreak, stone firepit, and perched raven
+    push_obs({shelter_pos_.x, shelter_pos_.y - 6.0f}, {20.0f, 8.0f}, 0U);
+    push_obs({fire_pos_.x, fire_pos_.y - 3.0f}, {12.0f, 7.0f}, 2U);
+    push_obs({raven_pos_.x, raven_pos_.y - 2.0f}, {8.0f, 4.0f}, 1U);
+
+    // Hint landmarks (chalked pine stump & stacked shepherd cairns)
+    for (const auto& h : companion_.hints) {
+        const auto tier = static_cast<std::uint8_t>(std::round(h.pos.z / kTierHeightPx));
+        push_obs({h.pos.x, h.pos.y - 4.0f}, {9.0f, 5.0f}, tier);
+    }
+
+    // All 18 alpine pine trunks
+    for (const auto& t : pines_) {
+        const auto tier = static_cast<std::uint8_t>(std::round(t.pos.z / kTierHeightPx));
+        if (t.tall) {
+            push_obs({t.pos.x, t.pos.y - 5.0f}, {10.0f, 6.0f}, tier);
+        } else {
+            push_obs({t.pos.x, t.pos.y - 4.0f}, {8.0f, 5.0f}, tier);
+        }
+    }
+
+    // All 6 snow-capped alpine boulders
+    for (const auto& b : boulders_) {
+        const auto tier = static_cast<std::uint8_t>(std::round(b.z / kTierHeightPx));
+        push_obs({b.x, b.y - 4.0f}, {9.0f, 5.0f}, tier);
+    }
 }
 
 void Day5Slice::show_speech(std::string_view speaker,
@@ -255,7 +313,7 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
 
         const bool in_deep_snow =
             physics::has_flag(cell_before.flags, physics::TileFlag::DeepSnow);
-        float speed = in_deep_snow ? 38.0f : 52.0f;
+        float speed = in_deep_snow ? 46.0f : 62.0f;
         if (survival_.frost_tremor_sec > 0.0f) {
             speed *= 0.82f;
         }
@@ -266,6 +324,7 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
         req.delta_xy = axis * (speed * dt_sec);
         req.climb_requested = input.down(input::Action::Climb);
         req.has_stamina = survival_.stamina > 4.0f;
+        req.obstacles = active_obstacles();
 
         const auto res = physics::move_with_elevation(grid_, req);
         henry_pos_ = res.position;
@@ -282,7 +341,7 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
                 cues.deep_snow_step = in_deep_snow;
             }
         } else {
-            henry_anim_t_ += dt_sec * 1.4f;
+            henry_anim_t_ = 0.0f;
         }
     }
 

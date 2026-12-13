@@ -91,7 +91,7 @@ void Act1HollowScene::reset() {
     survival_.stamina = 88.0f;
     survival_.hunger = 64.0f;
     survival_.dread = 34.0f;
-    survival_.last_shelter_pos = shelter_pos_;
+    survival_.last_shelter_pos = shelter_spawn_pos_;
 
     inventory_ = ForageInventory{};
     firecraft_ = FirecraftState{};
@@ -118,6 +118,13 @@ void Act1HollowScene::reset() {
     blood_trail_[3] = {560.0f, 272.0f, 12.0f};
     blood_trail_[4] = {584.0f, 218.0f, 24.0f};
 
+    crags_ = {{
+        {98.0f, 446.0f, 0.0f},   {114.0f, 526.0f, 0.0f}, {268.0f, 528.0f, 0.0f},
+        {422.0f, 494.0f, 0.0f},  {162.0f, 388.0f, 0.0f}, {442.0f, 396.0f, 0.0f},
+        {328.0f, 294.0f, 12.0f}, {508.0f, 326.0f, 12.0f}, {626.0f, 304.0f, 12.0f},
+        {504.0f, 184.0f, 24.0f}, {676.0f, 178.0f, 24.0f}, {702.0f, 232.0f, 24.0f},
+    }};
+
     wake_caw_fired_ = false;
     ravens_scattered_ = false;
     has_wraps_ = false;
@@ -139,8 +146,41 @@ void Act1HollowScene::reset() {
     active_line_.reserve(160U);
     context_prompt_.reserve(96U);
 
+    rebuild_obstacles();
     show_speech("Henry", "CAW! CAW!! Ravens at my ankles... back of my skull is throbbing.", 4.8f);
     update_context_prompt();
+}
+
+void Act1HollowScene::rebuild_obstacles() noexcept {
+    obstacle_count_ = 0U;
+    auto push_obs = [&](math::Vec2 center, math::Vec2 half, std::uint8_t tier) noexcept {
+        if (obstacle_count_ < kMaxObstacles) {
+            obstacles_[obstacle_count_++] = physics::SolidObstacle{center, half, tier, tier};
+        }
+    };
+
+    // Fallen spruce shelter, cold stone firepit, and snow rabbit burrow
+    push_obs({shelter_pos_.x, shelter_pos_.y - 6.0f}, {22.0f, 8.0f}, 0U);
+    push_obs({firepit_pos_.x, firepit_pos_.y - 4.0f}, {11.0f, 6.0f}, 0U);
+    push_obs({rabbit_pos_.x, rabbit_pos_.y - 4.0f}, {15.0f, 7.0f}, 2U);
+
+    // All 12 frost-encrusted alpine ice crags
+    for (const auto& c : crags_) {
+        const auto tier = static_cast<std::uint8_t>(std::round(c.z / kTierHeightPx));
+        push_obs({c.x, c.y - 5.0f}, {13.0f, 7.0f}, tier);
+    }
+
+    // Uncollected tarp & bark wraps bundle
+    if (!has_wraps_) {
+        push_obs({wraps_pos_.x, wraps_pos_.y - 3.0f}, {10.0f, 5.0f}, 0U);
+    }
+
+    // Grounded ravens (become non-blocking once airborne)
+    for (const auto& r : ravens_) {
+        if (!r.flying) {
+            push_obs({r.pos.x, r.pos.y - 2.0f}, {8.0f, 4.0f}, 0U);
+        }
+    }
 }
 
 std::string_view Act1HollowScene::day_card_text() const noexcept {
@@ -175,12 +215,12 @@ void Act1HollowScene::update_context_prompt() noexcept {
         return;
     }
 
-    if (!has_wraps_ && dist_xy(henry_pos_, wraps_pos_) < 28.0f) {
+    if (!has_wraps_ && dist_xy(henry_pos_, wraps_pos_) < 32.0f) {
         context_prompt_.assign("[F] Gather torn tarp & bark wraps");
         return;
     }
 
-    if (!rabbit_harvested_ && dist_xy(henry_pos_, rabbit_pos_) < 34.0f) {
+    if (!rabbit_harvested_ && dist_xy(henry_pos_, rabbit_pos_) < 36.0f) {
         context_prompt_.assign("[F] Tend to the snow rabbit");
         return;
     }
@@ -192,7 +232,7 @@ void Act1HollowScene::update_context_prompt() noexcept {
         }
     }
 
-    if (!failed_fire_attempted_ && dist_xy(henry_pos_, firepit_pos_) < 30.0f) {
+    if (!failed_fire_attempted_ && dist_xy(henry_pos_, firepit_pos_) < 34.0f) {
         if (inventory_.has_tinder()) {
             context_prompt_.assign("[F] Try to strike a spark");
         } else {
@@ -201,7 +241,7 @@ void Act1HollowScene::update_context_prompt() noexcept {
         return;
     }
 
-    if (ready_for_shelter_end() && dist_xy(henry_pos_, shelter_pos_) < 34.0f) {
+    if (ready_for_shelter_end() && dist_xy(henry_pos_, shelter_pos_) < 38.0f) {
         context_prompt_.assign("[F] Huddle under the fallen spruce");
         return;
     }
@@ -330,6 +370,7 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
             for (auto& r : ravens_) {
                 r.flying = true;
             }
+            rebuild_obstacles();
         }
 
         const auto tile_now = grid_.sample_world(henry_pos_.xy());
@@ -351,6 +392,7 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
             req.delta_xy = move * (speed * dt_sec);
             req.climb_requested = climb_held;
             req.has_stamina = survival_.stamina > 3.0f;
+            req.obstacles = active_obstacles();
 
             const auto step_res = physics::move_with_elevation(grid_, req);
             henry_pos_ = step_res.position;
@@ -365,6 +407,7 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
                 cues.deep_snow_step = in_deep_snow;
             }
         } else {
+            henry_anim_t_ = 0.0f;
             step_timer_ = 0.15f;
         }
     }
@@ -383,8 +426,9 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
 
     // Interactions (wraps -> twigs -> injured snow rabbit -> failed solo fire -> fallen spruce)
     if (input.just_pressed(Action::Interact) && !firecraft_.active) {
-        if (!has_wraps_ && dist_xy(henry_pos_, wraps_pos_) < 28.0f) {
+        if (!has_wraps_ && dist_xy(henry_pos_, wraps_pos_) < 32.0f) {
             has_wraps_ = true;
+            rebuild_obstacles();
             cues.pickup = true;
             active_narrative().set_flag("act1_found_wraps", true);
             active_narrative().record_journal_entry(narrative::JournalEntry{
@@ -396,7 +440,7 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
                 false,
             });
             show_speech("Henry", "Torn tarp and bark wraps. Cuts the wind off my ribs.", 4.0f);
-        } else if (!rabbit_harvested_ && dist_xy(henry_pos_, rabbit_pos_) < 34.0f) {
+        } else if (!rabbit_harvested_ && dist_xy(henry_pos_, rabbit_pos_) < 36.0f) {
             rabbit_harvested_ = true;
             saw_blood_trail_ = true;
             cues.rabbit_rustle = true;
@@ -428,14 +472,14 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
                 }
             }
 
-            if (!picked_twig && !failed_fire_attempted_ && dist_xy(henry_pos_, firepit_pos_) < 30.0f) {
+            if (!picked_twig && !failed_fire_attempted_ && dist_xy(henry_pos_, firepit_pos_) < 34.0f) {
                 if (begin_firecraft(firecraft_, inventory_)) {
                     show_speech("Henry", "Hold [R] to steady your hands, then [F] to strike.", 3.2f);
                 } else {
                     show_speech("Henry", "Need dry twigs before trying the flint.", 3.0f);
                 }
             } else if (!picked_twig && ready_for_shelter_end() &&
-                       dist_xy(henry_pos_, shelter_pos_) < 34.0f) {
+                       dist_xy(henry_pos_, shelter_pos_) < 38.0f) {
                 shelter_montage_active_ = true;
                 day_card_index_ = 1;
                 day_card_timer_ = 0.0f;
@@ -452,7 +496,7 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
     wind_exposure_ = exposed ? 1.0f : (sheltered ? 0.25f : 0.65f);
 
     if (sheltered) {
-        survival_.last_shelter_pos = shelter_pos_;
+        survival_.last_shelter_pos = shelter_spawn_pos_;
     }
 
     SurvivalContext sctx{};

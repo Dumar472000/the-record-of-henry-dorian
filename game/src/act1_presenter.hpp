@@ -21,7 +21,9 @@ public:
 
     bool init(const assets::SpriteAtlas& atlas, std::string& out_error);
     void reset_visuals() noexcept;
-    void update_visuals(const gameplay::Act1HollowScene& scene, float dt_sec) noexcept;
+    void update_visuals(const gameplay::Act1HollowScene& scene,
+                        float dt_sec,
+                        float alpha = 1.0f) noexcept;
 
     void build_batch(const gameplay::Act1HollowScene& scene,
                      const assets::SpriteAtlas& atlas,
@@ -79,11 +81,31 @@ private:
         assets::SpriteId snowflake_lg{assets::kInvalidSprite};
     };
 
+    struct TerrainCellVisual {
+        float z{0.0f};
+        assets::SpriteId top_id{assets::kInvalidSprite};
+        assets::SpriteId north_edge_id{assets::kInvalidSprite};
+        assets::SpriteId east_edge_id{assets::kInvalidSprite};
+        assets::SpriteId cliff_ids[2]{assets::kInvalidSprite, assets::kInvalidSprite};
+        std::uint8_t flank_rows{0U};
+        std::uint8_t cliff_rows{0U};
+        bool playable{false};
+        bool stair_drop{false};
+    };
+
+    static constexpr std::size_t kTerrainCellCount =
+        static_cast<std::size_t>(gameplay::Act1HollowScene::kGridCols) *
+        static_cast<std::size_t>(gameplay::Act1HollowScene::kGridRows);
+
+    void ensure_terrain_cache(const gameplay::Act1HollowScene& scene) const noexcept;
     math::Vec2 compute_camera(const gameplay::Act1HollowScene& scene, float alpha) const noexcept;
 
     SpriteIds ids_{};
+    mutable std::array<TerrainCellVisual, kTerrainCellCount> terrain_cache_{};
+    mutable bool terrain_cached_{false};
     core::SeededRng rng_{0xAC710F057ULL};
     math::Vec2 camera_pos_{};
+    math::Vec2 lookout_offset_{0.0f, -14.0f};
     bool camera_initialized_{false};
 
     std::array<Snowflake, kSnowCount> snow_{};

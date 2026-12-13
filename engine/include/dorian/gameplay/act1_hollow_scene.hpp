@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -39,6 +40,8 @@ public:
     static constexpr std::size_t kRavenCount = 3U;
     static constexpr std::size_t kTwigCount = 2U;
     static constexpr std::size_t kBloodTrailCount = 5U;
+    static constexpr std::size_t kCragCount = 12U;
+    static constexpr std::size_t kMaxObstacles = 24U;
 
     Act1HollowScene();
 
@@ -88,8 +91,15 @@ public:
     [[nodiscard]] const std::array<math::Vec3, kBloodTrailCount>& blood_trail() const noexcept {
         return blood_trail_;
     }
+    [[nodiscard]] const std::array<math::Vec3, kCragCount>& crags() const noexcept {
+        return crags_;
+    }
+    [[nodiscard]] std::span<const physics::SolidObstacle> active_obstacles() const noexcept {
+        return std::span<const physics::SolidObstacle>(obstacles_.data(), obstacle_count_);
+    }
 
     [[nodiscard]] math::Vec3 shelter_pos() const noexcept { return shelter_pos_; }
+    [[nodiscard]] math::Vec3 shelter_spawn_pos() const noexcept { return shelter_spawn_pos_; }
     [[nodiscard]] math::Vec3 wraps_pos() const noexcept { return wraps_pos_; }
     [[nodiscard]] math::Vec3 rabbit_pos() const noexcept { return rabbit_pos_; }
     [[nodiscard]] math::Vec3 firepit_pos() const noexcept { return firepit_pos_; }
@@ -118,6 +128,7 @@ private:
     }
 
     void build_hollow_terrain() noexcept;
+    void rebuild_obstacles() noexcept;
     void show_speech(std::string_view speaker, std::string_view line, float duration_sec) noexcept;
     void update_context_prompt() noexcept;
 
@@ -141,8 +152,12 @@ private:
     std::array<RavenActor, kRavenCount> ravens_{};
     std::array<ColdTwigPickup, kTwigCount> twigs_{};
     std::array<math::Vec3, kBloodTrailCount> blood_trail_{};
+    std::array<math::Vec3, kCragCount> crags_{};
+    std::array<physics::SolidObstacle, kMaxObstacles> obstacles_{};
+    std::size_t obstacle_count_{0U};
 
     math::Vec3 shelter_pos_{156.0f, 486.0f, 0.0f};
+    math::Vec3 shelter_spawn_pos_{166.0f, 498.0f, 0.0f};
     math::Vec3 wraps_pos_{128.0f, 356.0f, 0.0f};
     math::Vec3 firepit_pos_{288.0f, 444.0f, 0.0f};
     math::Vec3 rabbit_pos_{608.0f, 204.0f, 24.0f};

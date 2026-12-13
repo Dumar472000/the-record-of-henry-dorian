@@ -45,15 +45,32 @@ ViewportRect compute_integer_viewport(int window_w,
 }
 
 void SpriteBatchQueue::reserve(std::size_t max_sprites) {
-    // Reserve extra room for optional contact shadow quads
     const std::size_t capacity_quads = max_sprites * 2U;
-    items_.reserve(capacity_quads);
+    for (auto& bucket : terrain_buckets_) {
+        bucket.reserve(max_sprites / 2U + 64U);
+    }
+    shadow_items_.reserve(256U);
+    world_items_.reserve(256U);
+    crayon_items_.reserve(128U);
+    weather_items_.reserve(256U);
+    ui_items_.reserve(64U);
+    ui_rects_.reserve(max_sprites);
     vertices_.reserve(capacity_quads * 4U);
     indices_.reserve(capacity_quads * 6U);
 }
 
 void SpriteBatchQueue::clear() noexcept {
-    items_.clear();
+    for (auto& bucket : terrain_buckets_) {
+        bucket.clear();
+    }
+    shadow_items_.clear();
+    world_items_.clear();
+    crayon_items_.clear();
+    weather_items_.clear();
+    ui_items_.clear();
+    ui_rects_.clear();
+    next_order_ = 0U;
+
     vertices_.clear();
     indices_.clear();
     world_span_ = {};
@@ -62,19 +79,46 @@ void SpriteBatchQueue::clear() noexcept {
     ui_span_ = {};
 }
 
+void SpriteBatchQueue::push_ui_rect(float x, float y, float w, float h, ColorRGBA color) noexcept {
+    ui_rects_.push_back(UiRectCommand{x, y, w, h, color});
+}
+
 void SpriteBatchQueue::push(const SpriteDrawCommand& cmd) {
-    const auto order = static_cast<std::uint32_t>(items_.size());
-    items_.push_back(SortItem{
-        static_cast<std::uint8_t>(cmd.layer),
-        cmd.world_pos.y - cmd.sort_y_offset,
-        cmd.world_pos.z,
-        order,
-        cmd,
-    });
+    const std::uint32_t order = next_order_++;
+    switch (cmd.layer) {
+        case RenderLayer::TerrainGround: {
+            const int bucket_idx =
+                std::clamp(static_cast<int>(std::round(cmd.world_pos.z / 12.0f)),
+                           0,
+                           static_cast<int>(kTerrainBuckets - 1U));
+            terrain_buckets_[static_cast<std::size_t>(bucket_idx)].push_back(cmd);
+            break;
+        }
+        case RenderLayer::ContactShadow:
+            shadow_items_.push_back(cmd);
+            break;
+        case RenderLayer::World:
+            world_items_.push_back(WorldSortItem{
+                cmd.world_pos.y - cmd.sort_y_offset,
+                cmd.world_pos.z,
+                order,
+                cmd,
+            });
+            break;
+        case RenderLayer::CrayonEmissive:
+            crayon_items_.push_back(cmd);
+            break;
+        case RenderLayer::Weather:
+            weather_items_.push_back(cmd);
+            break;
+        case RenderLayer::Ui:
+            ui_items_.push_back(cmd);
+            break;
+    }
 
     if ((cmd.flags & SpriteFlags::CastContactShadow) != 0U && cmd.shadow_radius_x > 0.0f &&
         cmd.shadow_radius_y > 0.0f) {
-        // Alpine Blue-Gray (#4A5D7A) at 40% alpha per ART_BIBLE.md (never #000000)
+        // Alpine Blue-Gray (#4A5D7A) at 42% alpha per ART_BIBLE.md (never #000000)
         SpriteDrawCommand shadow{};
         shadow.world_pos = cmd.world_pos;
         shadow.region = assets::SpriteRegion{
@@ -90,80 +134,88 @@ void SpriteBatchQueue::push(const SpriteDrawCommand& cmd) {
         shadow.tint = ColorRGBA{74.0f / 255.0f, 93.0f / 255.0f, 122.0f / 255.0f, 0.42f};
         shadow.layer = RenderLayer::ContactShadow;
         shadow.effect_tag = kEffectContactShadow;
-
-        items_.push_back(SortItem{
-            static_cast<std::uint8_t>(RenderLayer::ContactShadow),
-            cmd.world_pos.y,
-            cmd.world_pos.z,
-            order,
-            shadow,
-        });
+        shadow_items_.push_back(shadow);
     }
 }
 
-void SpriteBatchQueue::emit_quad(const SpriteDrawCommand& cmd, float cam_x, float cam_y) noexcept {
-    const math::Vec2 screen = math::project_oblique(cmd.world_pos);
+namespace {
+
+inline void write_sprite_quad(const SpriteDrawCommand& cmd,
+                              float cam_x,
+                              float cam_y,
+                              SpriteVertex*& v_out,
+                              std::uint32_t*& i_out,
+                              std::uint32_t& base_vertex) noexcept {
+    const float sx = cmd.world_pos.x;
+    const float sy = cmd.world_pos.y - cmd.world_pos.z;
     const float w =
         cmd.custom_width > 0.0f ? std::round(cmd.custom_width) : static_cast<float>(cmd.region.width);
     const float h = cmd.custom_height > 0.0f ? std::round(cmd.custom_height)
                                              : static_cast<float>(cmd.region.height);
 
-    // Snap top-left to exact integer pixel on 480x270 canvas (zero mixels!)
-    const float left = std::floor(screen.x - cam_x - w * cmd.anchor_x + 0.5f);
-    const float top = std::floor(screen.y - cam_y - h * cmd.anchor_y + 0.5f);
+    // Snap top-left to exact integer pixel on canvas (zero mixels!)
+    const float left = std::floor(sx - cam_x - w * cmd.anchor_x + 0.5f);
+    const float top = std::floor(sy - cam_y - h * cmd.anchor_y + 0.5f);
     const float right = left + w;
     const float bottom = top + h;
 
     float u0 = cmd.region.u0;
     float u1 = cmd.region.u1;
     if ((cmd.flags & SpriteFlags::FlipX) != 0U) {
-        std::swap(u0, u1);
+        const float tmp = u0;
+        u0 = u1;
+        u1 = tmp;
     }
     const float v0 = cmd.region.v0;
     const float v1 = cmd.region.v1;
 
-    const auto base_vertex = static_cast<std::uint32_t>(vertices_.size());
     const ColorRGBA& c = cmd.tint;
+    const float tag = cmd.effect_tag;
+    v_out[0] = SpriteVertex{left, top, u0, v0, c.r, c.g, c.b, c.a, tag};
+    v_out[1] = SpriteVertex{right, top, u1, v0, c.r, c.g, c.b, c.a, tag};
+    v_out[2] = SpriteVertex{right, bottom, u1, v1, c.r, c.g, c.b, c.a, tag};
+    v_out[3] = SpriteVertex{left, bottom, u0, v1, c.r, c.g, c.b, c.a, tag};
+    v_out += 4;
 
-    vertices_.push_back(SpriteVertex{left, top, u0, v0, c.r, c.g, c.b, c.a, cmd.effect_tag});
-    vertices_.push_back(SpriteVertex{right, top, u1, v0, c.r, c.g, c.b, c.a, cmd.effect_tag});
-    vertices_.push_back(SpriteVertex{right, bottom, u1, v1, c.r, c.g, c.b, c.a, cmd.effect_tag});
-    vertices_.push_back(SpriteVertex{left, bottom, u0, v1, c.r, c.g, c.b, c.a, cmd.effect_tag});
-
-    indices_.push_back(base_vertex + 0U);
-    indices_.push_back(base_vertex + 1U);
-    indices_.push_back(base_vertex + 2U);
-    indices_.push_back(base_vertex + 0U);
-    indices_.push_back(base_vertex + 2U);
-    indices_.push_back(base_vertex + 3U);
+    const std::uint32_t bv = base_vertex;
+    i_out[0] = bv + 0U;
+    i_out[1] = bv + 1U;
+    i_out[2] = bv + 2U;
+    i_out[3] = bv + 0U;
+    i_out[4] = bv + 2U;
+    i_out[5] = bv + 3U;
+    i_out += 6;
+    base_vertex = bv + 4U;
 }
 
-void SpriteBatchQueue::build(math::Vec2 camera_pos) noexcept {
-    vertices_.clear();
-    indices_.clear();
+} // namespace
+
+void SpriteBatchQueue::build(math::Vec2 camera_pos, math::Vec2 world_offset) noexcept {
     world_span_ = {};
     crayon_span_ = {};
     weather_span_ = {};
     ui_span_ = {};
 
-    std::sort(items_.begin(), items_.end(), [](const SortItem& a, const SortItem& b) {
-        if (a.layer != b.layer) {
-            return a.layer < b.layer;
-        }
-        // UI elements strictly preserve submission order (shadow -> fill -> border -> text)
-        if (a.layer == static_cast<std::uint8_t>(RenderLayer::Ui)) {
-            return a.order < b.order;
-        }
-        // Terrain tiles sort by elevation ascending first so higher ledges cleanly overlap lower snow
-        if (a.layer == static_cast<std::uint8_t>(RenderLayer::TerrainGround)) {
-            if (a.sort_z != b.sort_z) {
-                return a.sort_z < b.sort_z;
-            }
-            if (a.sort_y != b.sort_y) {
-                return a.sort_y < b.sort_y;
-            }
-            return a.order < b.order;
-        }
+    // Pre-compute exact vertex & index counts so we write straight through raw pointers
+    // (zero per-vertex push_back overhead, zero heap reallocation when reserved!)
+    std::size_t world_quads = shadow_items_.size() + world_items_.size();
+    for (const auto& bucket : terrain_buckets_) {
+        world_quads += bucket.size();
+    }
+    const std::size_t crayon_quads = crayon_items_.size();
+    const std::size_t weather_quads = weather_items_.size();
+    const std::size_t ui_quads = ui_items_.size() + ui_rects_.size();
+    const std::size_t total_quads = world_quads + crayon_quads + weather_quads + ui_quads;
+
+    vertices_.resize(total_quads * 4U);
+    indices_.resize(total_quads * 6U);
+    if (total_quads == 0U) {
+        return;
+    }
+
+    // Sort ONLY the small dynamic World entity list (~30-60 items); Terrain, Shadows,
+    // Crayon, Weather, and UI are emitted in exact O(N) bucketed submission order!
+    std::sort(world_items_.begin(), world_items_.end(), [](const WorldSortItem& a, const WorldSortItem& b) {
         if (a.sort_y != b.sort_y) {
             return a.sort_y < b.sort_y;
         }
@@ -173,46 +225,75 @@ void SpriteBatchQueue::build(math::Vec2 camera_pos) noexcept {
         return a.order < b.order;
     });
 
-    const float cam_x = std::floor(camera_pos.x + 0.5f);
-    const float cam_y = std::floor(camera_pos.y + 0.5f);
+    const float cam_x = std::floor(camera_pos.x + 0.5f) - std::floor(world_offset.x + 0.5f);
+    const float cam_y = std::floor(camera_pos.y + 0.5f) - std::floor(world_offset.y + 0.5f);
 
-    // Emit World span (TerrainGround + ContactShadow + World)
+    SpriteVertex* v_out = vertices_.data();
+    std::uint32_t* i_out = indices_.data();
+    std::uint32_t base_vertex = 0U;
+
+    // 1. World span (TerrainGround ascending by elevation -> ContactShadow -> sorted World)
     world_span_.first_index = 0U;
-    for (const auto& item : items_) {
-        if (item.layer <= static_cast<std::uint8_t>(RenderLayer::World)) {
-            emit_quad(item.cmd, cam_x, cam_y);
+    world_span_.index_count = static_cast<std::uint32_t>(world_quads * 6U);
+    for (const auto& bucket : terrain_buckets_) {
+        const SpriteDrawCommand* data = bucket.data();
+        const std::size_t n = bucket.size();
+        for (std::size_t k = 0; k < n; ++k) {
+            write_sprite_quad(data[k], cam_x, cam_y, v_out, i_out, base_vertex);
         }
     }
-    world_span_.index_count = static_cast<std::uint32_t>(indices_.size()) - world_span_.first_index;
+    for (const SpriteDrawCommand& cmd : shadow_items_) {
+        write_sprite_quad(cmd, cam_x, cam_y, v_out, i_out, base_vertex);
+    }
+    for (const WorldSortItem& item : world_items_) {
+        write_sprite_quad(item.cmd, cam_x, cam_y, v_out, i_out, base_vertex);
+    }
 
-    // Emit CrayonEmissive span (Pass 2 boiling pastel/crayon layer)
-    crayon_span_.first_index = static_cast<std::uint32_t>(indices_.size());
-    for (const auto& item : items_) {
-        if (item.layer == static_cast<std::uint8_t>(RenderLayer::CrayonEmissive)) {
-            emit_quad(item.cmd, cam_x, cam_y);
-        }
+    // 2. CrayonEmissive span (Pass 2 boiling pastel/crayon layer)
+    crayon_span_.first_index = world_span_.first_index + world_span_.index_count;
+    crayon_span_.index_count = static_cast<std::uint32_t>(crayon_quads * 6U);
+    for (const SpriteDrawCommand& cmd : crayon_items_) {
+        write_sprite_quad(cmd, cam_x, cam_y, v_out, i_out, base_vertex);
     }
-    crayon_span_.index_count =
-        static_cast<std::uint32_t>(indices_.size()) - crayon_span_.first_index;
 
-    // Emit Weather span (falling snow drawn over world)
-    weather_span_.first_index = static_cast<std::uint32_t>(indices_.size());
-    for (const auto& item : items_) {
-        if (item.layer == static_cast<std::uint8_t>(RenderLayer::Weather)) {
-            emit_quad(item.cmd, cam_x, cam_y);
-        }
+    // 3. Weather span (falling snow, drifting mist motes, rising embers)
+    weather_span_.first_index = crayon_span_.first_index + crayon_span_.index_count;
+    weather_span_.index_count = static_cast<std::uint32_t>(weather_quads * 6U);
+    for (const SpriteDrawCommand& cmd : weather_items_) {
+        write_sprite_quad(cmd, cam_x, cam_y, v_out, i_out, base_vertex);
     }
-    weather_span_.index_count =
-        static_cast<std::uint32_t>(indices_.size()) - weather_span_.first_index;
 
-    // Emit Ui span in screen-pixel space (camera-independent crisp 480x270 overlay)
-    ui_span_.first_index = static_cast<std::uint32_t>(indices_.size());
-    for (const auto& item : items_) {
-        if (item.layer == static_cast<std::uint8_t>(RenderLayer::Ui)) {
-            emit_quad(item.cmd, 0.0f, 0.0f);
-        }
+    // 4. Ui span in unshifted 480x270 screen-pixel space (zero sub-pixel jitter!)
+    ui_span_.first_index = weather_span_.first_index + weather_span_.index_count;
+    ui_span_.index_count = static_cast<std::uint32_t>(ui_quads * 6U);
+    for (const SpriteDrawCommand& cmd : ui_items_) {
+        write_sprite_quad(cmd, 0.0f, 0.0f, v_out, i_out, base_vertex);
     }
-    ui_span_.index_count = static_cast<std::uint32_t>(indices_.size()) - ui_span_.first_index;
+    const UiRectCommand* rects = ui_rects_.data();
+    const std::size_t rect_count = ui_rects_.size();
+    for (std::size_t k = 0; k < rect_count; ++k) {
+        const UiRectCommand& r = rects[k];
+        const float left = std::floor(r.x + 0.5f);
+        const float top = std::floor(r.y + 0.5f);
+        const float right = left + std::round(r.w);
+        const float bottom = top + std::round(r.h);
+        const ColorRGBA& c = r.tint;
+        v_out[0] = SpriteVertex{left, top, 0.0f, 0.0f, c.r, c.g, c.b, c.a, kEffectSolidTint};
+        v_out[1] = SpriteVertex{right, top, 1.0f, 0.0f, c.r, c.g, c.b, c.a, kEffectSolidTint};
+        v_out[2] = SpriteVertex{right, bottom, 1.0f, 1.0f, c.r, c.g, c.b, c.a, kEffectSolidTint};
+        v_out[3] = SpriteVertex{left, bottom, 0.0f, 1.0f, c.r, c.g, c.b, c.a, kEffectSolidTint};
+        v_out += 4;
+
+        const std::uint32_t bv = base_vertex;
+        i_out[0] = bv + 0U;
+        i_out[1] = bv + 1U;
+        i_out[2] = bv + 2U;
+        i_out[3] = bv + 0U;
+        i_out[4] = bv + 2U;
+        i_out[5] = bv + 3U;
+        i_out += 6;
+        base_vertex = bv + 4U;
+    }
 }
 
 } // namespace dorian::render
