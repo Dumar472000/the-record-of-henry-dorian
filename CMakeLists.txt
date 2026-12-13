@@ -56,7 +56,16 @@ FetchContent_Declare(
     GIT_SHALLOW    TRUE
 )
 
-FetchContent_MakeAvailable(SDL3 nlohmann_json)
+# Pinned immutable commit SHA for header-only stb_image / stb_image_write
+FetchContent_Declare(
+    stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7
+)
+
+FetchContent_MakeAvailable(SDL3 nlohmann_json stb)
+add_library(stb_headers INTERFACE)
+target_include_directories(stb_headers SYSTEM INTERFACE ${stb_SOURCE_DIR})
 if(DORIAN_BUILD_TESTS)
     # doctest v2.4.11 declares cmake_minimum_required(VERSION 3.0); allow CMake 4.x compatibility
     set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -78,12 +87,14 @@ endif()
 
 # --- 1. Headless Engine Core (ZERO SDL3 / GPU dependencies) ---
 add_library(dorian_core STATIC
+    engine/src/assets/sprite_atlas.cpp
     engine/src/core/fixed_timestep.cpp
     engine/src/core/rng.cpp
     engine/src/input/input_state.cpp
     engine/src/narrative/narrative_state.cpp
     engine/src/persistence/save_system.cpp
     engine/src/physics/oblique_world.cpp
+    engine/src/render/sprite_batch.cpp
 )
 target_include_directories(dorian_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
@@ -96,22 +107,71 @@ target_link_libraries(dorian_core
 # --- 2. GPU & Platform Shell (SDL3 + SDL_GPU) ---
 add_library(dorian_gpu STATIC
     engine/src/render/gpu_context.cpp
+    engine/src/render/pastel_renderer.cpp
+    engine/src/render/shader_compiler.cpp
+    engine/src/render/stb_impl.cpp
 )
 target_include_directories(dorian_gpu PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
 )
 target_link_libraries(dorian_gpu
     PUBLIC  dorian_core SDL3::SDL3-static
-    PRIVATE dorian_warnings
+    PRIVATE stb_headers dorian_warnings
 )
+target_compile_definitions(dorian_gpu PRIVATE
+    DORIAN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    $<$<BOOL:${DXC_EXECUTABLE}>:DORIAN_DXC_PATH="${DXC_EXECUTABLE}">
+)
+
+# --- 2b. Build-Time HLSL -> DXIL Shader Compilation (Windows SDK DXC) ---
+set(DORIAN_SHADER_SOURCES
+    game/shaders/fullscreen.vert.hlsl
+    game/shaders/sprite_batch.vert.hlsl
+    game/shaders/sprite_batch.frag.hlsl
+    game/shaders/watercolor_sky.frag.hlsl
+    game/shaders/crayon_pastel.frag.hlsl
+    game/shaders/palette_grade.frag.hlsl
+    game/shaders/paper_composite.frag.hlsl
+)
+set(DORIAN_SHADER_OUTPUTS "")
+if(DXC_EXECUTABLE)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    foreach(SHADER_REL ${DORIAN_SHADER_SOURCES})
+        get_filename_component(SHADER_NAME "${SHADER_REL}" NAME)
+        string(REGEX REPLACE "\\.hlsl$" ".dxil" SHADER_DXIL_NAME "${SHADER_NAME}")
+        set(SHADER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_REL}")
+        set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/${SHADER_DXIL_NAME}")
+        if(SHADER_NAME MATCHES "\\.vert\\.hlsl$")
+            set(SHADER_PROFILE "vs_6_0")
+        else()
+            set(SHADER_PROFILE "ps_6_0")
+        endif()
+        add_custom_command(
+            OUTPUT "${SHADER_OUT}"
+            COMMAND "${DXC_EXECUTABLE}" -T ${SHADER_PROFILE} -E main -WX -Fo "${SHADER_OUT}" "${SHADER_SRC}"
+            DEPENDS "${SHADER_SRC}"
+            COMMENT "Compiling HLSL shader ${SHADER_NAME} (${SHADER_PROFILE})"
+            VERBATIM
+        )
+        list(APPEND DORIAN_SHADER_OUTPUTS "${SHADER_OUT}")
+    endforeach()
+    add_custom_target(dorian_shaders ALL DEPENDS ${DORIAN_SHADER_OUTPUTS})
+endif()
 
 # --- 3. Game Executable: The Record of Henry Dorian ---
 add_executable(henry_dorian
+    game/src/campfire_scene.cpp
     game/src/main.cpp
 )
 target_link_libraries(henry_dorian
     PRIVATE dorian_gpu dorian_warnings
 )
+target_compile_definitions(henry_dorian PRIVATE
+    DORIAN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
+if(TARGET dorian_shaders)
+    add_dependencies(henry_dorian dorian_shaders)
+endif()
 
 # --- 4. Headless Unit Tests (doctest + ctest) ---
 if(DORIAN_BUILD_TESTS)
@@ -124,6 +184,7 @@ if(DORIAN_BUILD_TESTS)
         engine/tests/test_oblique_world.cpp
         engine/tests/test_input_and_events.cpp
         engine/tests/test_narrative_and_save.cpp
+        engine/tests/test_sprite_batch.cpp
     )
     target_link_libraries(dorian_core_tests
         PRIVATE dorian_core doctest::doctest dorian_warnings
