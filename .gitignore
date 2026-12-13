@@ -1,0 +1,62 @@
+# Build outputs & CMake
+build/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+.cache/
+
+# Visual Studio / MSVC
+.vs/
+*.sln
+*.vcxproj*
+*.user
+*.suo
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+*.idb
+*.ipdb
+*.iobj
+*.tlog
+*.log
+
+# Compiled shaders & native binaries
+*.spv
+*.dxil
+*.msl
+*.cso
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Dependency caches
+_deps/
+vcpkg_installed/
+node_modules/
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Engine runtime outputs & local captures
+saves/
+captures/
+*.dmp
+imgui.ini
+
+# OS & Editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+.vscode/.ropeproject
