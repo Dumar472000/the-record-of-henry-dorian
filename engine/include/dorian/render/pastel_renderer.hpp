@@ -33,7 +33,6 @@ struct PastelAssetPaths {
 struct FrameParams {
     float time_sec{0.0f};
     math::Vec2 camera_pos{};
-    math::Vec2 camera_frac{}; // [0, 1) sub-pixel remainder for native-rate smooth pixel panning
 
     // Diegetic Pass 2 campfire & Dhurwin positions on the 480x270 internal canvas
     math::Vec2 fire_screen_px{240.0f, 150.0f};
@@ -60,6 +59,7 @@ using DebugOverlayFn =
 class PastelRenderer {
 public:
     static constexpr std::uint32_t kMaxBatchSprites = 8192U;
+    static constexpr int kMaxRenderScale = 4;
 
     [[nodiscard]] static std::optional<PastelRenderer> create(const GpuContext& gpu,
                                                               const PastelAssetPaths& assets,
@@ -78,6 +78,11 @@ public:
     bool set_scene_textures(const std::filesystem::path& sprite_atlas_png,
                             const std::filesystem::path& watercolor_sky_png,
                             std::string& out_error);
+
+    /// Syncs offscreen world render targets to the window's integer viewport scale (1x..4x)
+    /// and returns that scale so SpriteBatchQueue snaps sprites cleanly to native monitor pixels.
+    [[nodiscard]] int sync_target_scale() noexcept;
+    [[nodiscard]] int target_scale() const noexcept { return target_scale_; }
 
     /// Renders all 5 passes and presents integer-scaled to the window swapchain.
     /// Optional debug_overlay runs after Pass 4 (Debug-only Dear ImGui live tuner).
@@ -113,6 +118,7 @@ private:
     PastelRenderer() = default;
 
     bool build_pipelines(bool force_recompile, PipelineSet& out_set, std::string& out_error);
+    bool ensure_target_scale(int desired_scale, std::string& out_error);
     void encode_scene_passes(SDL_GPUCommandBuffer* cmd,
                              const SpriteBatchQueue& batch,
                              const FrameParams& params) noexcept;
@@ -130,7 +136,8 @@ private:
     SDL_GPUTextureFormat swapchain_format_{SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM};
     ShaderPaths shader_paths_{};
 
-    // Offscreen render targets (960x540 smooth watercolor sky + 482x272 crisp pixel world)
+    // Offscreen render targets (960x540 smooth watercolor sky + 480*S x 270*S crisp pixel world)
+    int target_scale_{0};
     GpuTexture sky_target_;
     GpuTexture world_target_;
     GpuTexture crayon_target_;

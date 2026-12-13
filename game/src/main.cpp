@@ -397,28 +397,34 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    auto sync_and_build_active = [&](float alpha, bool preserve_manual_palette) noexcept {
+    auto sync_and_build_active = [&](float alpha,
+                                     bool preserve_manual_palette,
+                                     float snap_scale) noexcept {
         const auto saved_pal = frame_params.palette;
         switch (scene_mgr.active_scene()) {
             case dorian::gameplay::SceneId::PrologueMonetNight:
                 prologue_presenter.sync_frame_params(
-                    scene_mgr.prologue(), frame_params, alpha, scene_mgr.transition_fade());
+                    scene_mgr.prologue(), frame_params, alpha, scene_mgr.transition_fade(), snap_scale);
                 if (preserve_manual_palette) frame_params.palette = saved_pal;
-                prologue_presenter.build_batch(scene_mgr.prologue(), *prologue_atlas, batch, alpha);
+                prologue_presenter.build_batch(
+                    scene_mgr.prologue(), *prologue_atlas, batch, alpha, snap_scale);
                 break;
             case dorian::gameplay::SceneId::Act1HollowRavens:
                 act1_presenter.sync_frame_params(
-                    scene_mgr.act1(), frame_params, alpha, scene_mgr.transition_fade());
+                    scene_mgr.act1(), frame_params, alpha, scene_mgr.transition_fade(), snap_scale);
                 if (preserve_manual_palette) frame_params.palette = saved_pal;
-                act1_presenter.build_batch(scene_mgr.act1(), *act1_atlas, batch, alpha);
+                act1_presenter.build_batch(
+                    scene_mgr.act1(), *act1_atlas, batch, alpha, snap_scale);
                 break;
             case dorian::gameplay::SceneId::Act2Day5Hint:
-                day5_presenter.sync_frame_params(scene_mgr.day5(), frame_params, alpha);
+                day5_presenter.sync_frame_params(
+                    scene_mgr.day5(), frame_params, alpha, snap_scale);
                 frame_params.palette =
                     preserve_manual_palette ? saved_pal : dorian::render::ActPalette::Act23DhurwinPastel;
                 frame_params.collapse_fade =
                     std::max(frame_params.collapse_fade, scene_mgr.transition_fade());
-                day5_presenter.build_batch(scene_mgr.day5(), *day5_atlas, batch, alpha);
+                day5_presenter.build_batch(
+                    scene_mgr.day5(), *day5_atlas, batch, alpha, snap_scale);
                 break;
         }
     };
@@ -438,7 +444,8 @@ int main(int argc, char* argv[]) {
             input_state.advance_frame(0U, dt);
             (void)scene_mgr.fixed_update(input_state, dt);
             update_active_presenter(dt);
-            sync_and_build_active(1.0f, false);
+            const float render_scale = static_cast<float>(renderer->sync_target_scale());
+            sync_and_build_active(1.0f, false, render_scale);
             if (!renderer->render_to_swapchain(batch, frame_params)) {
                 ok = false;
                 break;
@@ -468,12 +475,13 @@ int main(int argc, char* argv[]) {
         frame_times_ms.reserve(static_cast<std::size_t>(cli.bench_frames));
         std::size_t last_quads = 0U;
 
+        const float bench_scale = static_cast<float>(renderer->sync_target_scale());
         // Warmup 8 frames so swapchain/D3D12 PSO caches settle before measuring steady-state pacing
         for (int w = 0; w < 8; ++w) {
             input_state.advance_frame(dorian::input::action_bit(dorian::input::Action::MoveRight), dt);
             (void)scene_mgr.fixed_update(input_state, dt);
             update_active_presenter(dt);
-            sync_and_build_active(1.0f, false);
+            sync_and_build_active(1.0f, false, bench_scale);
             (void)renderer->render_to_swapchain(batch, frame_params);
         }
 
@@ -486,7 +494,7 @@ int main(int argc, char* argv[]) {
             (void)scene_mgr.fixed_update(input_state, dt);
             update_active_presenter(dt);
             const Uint64 t1 = SDL_GetTicksNS();
-            sync_and_build_active(1.0f, false);
+            sync_and_build_active(1.0f, false, bench_scale);
             const Uint64 t2 = SDL_GetTicksNS();
             (void)renderer->render_to_swapchain(batch, frame_params);
             const Uint64 t3 = SDL_GetTicksNS();
@@ -620,7 +628,9 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        sync_and_build_active(1.0f, manual_palette);
+        const float cap_scale = static_cast<float>(
+            std::clamp(cli.capture_scale, 1, dorian::render::PastelRenderer::kMaxRenderScale));
+        sync_and_build_active(1.0f, manual_palette, cap_scale);
         if (cli.palette_override >= 0) {
             frame_params.palette = static_cast<dorian::render::ActPalette>(cli.palette_override);
         }
@@ -847,7 +857,8 @@ int main(int argc, char* argv[]) {
         }
         audio.set_ambient(amb);
 
-        sync_and_build_active(alpha, palette_manual_override);
+        const float render_scale = static_cast<float>(renderer->sync_target_scale());
+        sync_and_build_active(alpha, palette_manual_override, render_scale);
 
         dorian::render::DebugOverlayFn overlay_fn;
         if (tuner.visible()) {

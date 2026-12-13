@@ -105,9 +105,9 @@ void Act1HollowScene::reset() {
     henry_anim_t_ = 0.0f;
     step_timer_ = 0.0f;
 
-    ravens_[0] = RavenActor{{228.0f, 462.0f, 0.0f}, false, 0.0f, 46.0f, -38.0f};
-    ravens_[1] = RavenActor{{186.0f, 478.0f, 0.0f}, false, 0.4f, -38.0f, -44.0f};
-    ravens_[2] = RavenActor{{218.0f, 490.0f, 0.0f}, false, 0.8f, 34.0f, -48.0f};
+    ravens_[0] = RavenActor{{228.0f, 462.0f, 0.0f}, {228.0f, 462.0f, 0.0f}, false, 0.0f, 46.0f, -38.0f};
+    ravens_[1] = RavenActor{{186.0f, 478.0f, 0.0f}, {186.0f, 478.0f, 0.0f}, false, 0.4f, -38.0f, -44.0f};
+    ravens_[2] = RavenActor{{218.0f, 490.0f, 0.0f}, {218.0f, 490.0f, 0.0f}, false, 0.8f, 34.0f, -48.0f};
 
     twigs_[0] = ColdTwigPickup{{244.0f, 412.0f, 0.0f}, false};
     twigs_[1] = ColdTwigPickup{{340.0f, 474.0f, 0.0f}, false};
@@ -322,6 +322,7 @@ GameplayAudioCues Act1HollowScene::fixed_update(const input::InputState& input, 
 
     // Update scattering ravens
     for (auto& r : ravens_) {
+        r.prev_pos = r.pos;
         if (r.flying) {
             r.wing_t += dt_sec * 9.0f;
             r.pos.x += r.vx * dt_sec;

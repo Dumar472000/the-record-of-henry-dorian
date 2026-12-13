@@ -213,14 +213,13 @@ void Act1Presenter::update_visuals(const gameplay::Act1HollowScene& scene,
 void Act1Presenter::sync_frame_params(const gameplay::Act1HollowScene& scene,
                                       render::FrameParams& params,
                                       float alpha,
-                                      float transition_fade) const noexcept {
+                                      float transition_fade,
+                                      float snap_scale) const noexcept {
+    (void)snap_scale;
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
-    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
-    const math::Vec2 cam_frac{cam.x - cam_int.x, cam.y - cam_int.y};
 
     params.time_sec = scene.elapsed_sec();
     params.camera_pos = cam;
-    params.camera_frac = scene.journal_open() ? math::Vec2{0.0f, 0.0f} : cam_frac;
     params.palette = render::ActPalette::Act1WhiteExpanse;
 
     // Zero warm crayon/pastel bloom in Act I (strict Art Bible isolation contrast!)
@@ -246,15 +245,16 @@ void Act1Presenter::sync_frame_params(const gameplay::Act1HollowScene& scene,
 void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
                                 const assets::SpriteAtlas& atlas,
                                 render::SpriteBatchQueue& batch,
-                                float alpha) const noexcept {
+                                float alpha,
+                                float snap_scale) const noexcept {
     batch.clear();
 
+    const float safe_scale = (snap_scale >= 1.0f) ? snap_scale : 1.0f;
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
-    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
 
     if (scene.journal_open()) {
         render::pixel_ui::push_journal_pages(batch, scene.narrative().journal());
-        batch.build(cam_int);
+        batch.build(cam, 1.0f);
         return;
     }
 
@@ -440,11 +440,12 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
     // --- 4. Ravens (Pecking at Henry's Feet -> Flapping Away on Scatter) ---
     for (const auto& r : scene.ravens()) {
         if (r.flying) {
+            const math::Vec3 r_pos = math::lerp(r.prev_pos, r.pos, alpha);
             const float bob = std::sin(r.wing_t) * 3.0f;
             const std::uint8_t r_flags =
                 (r.vx < 0.0f) ? render::SpriteFlags::FlipX : render::SpriteFlags::None;
             push_sprite(ids_.raven_fly,
-                        {r.pos.x, r.pos.y, r.pos.z + bob},
+                        {r_pos.x, r_pos.y, r_pos.z + bob},
                         render::RenderLayer::Weather,
                         0.5f,
                         0.6f,
@@ -463,7 +464,7 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
     }
 
     // --- 5. Playable Henry Dorian (Bare/Tattered Silhouette -> Torn Tarp & Bark Wraps) ---
-    math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
+    const math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
     assets::SpriteId h_id = scene.bare_state() ? ids_.henry_bare_idle : ids_.henry_wrap_idle;
     if (scene.firecraft().active) {
         h_id = ids_.henry_wrap_flint;
@@ -476,7 +477,6 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
         } else {
             h_id = step1 ? ids_.henry_wrap_walk_1 : ids_.henry_wrap_walk_0;
         }
-        henry.z += step1 ? 1.0f : 0.0f;
     }
 
     const std::uint8_t h_flags =
@@ -528,8 +528,7 @@ void Act1Presenter::build_batch(const gameplay::Act1HollowScene& scene,
         }
     }
 
-    const float pad = static_cast<float>(render::kOverscanPad);
-    batch.build(cam_int, {pad, pad});
+    batch.build(cam, safe_scale);
 }
 
 } // namespace dorian::game

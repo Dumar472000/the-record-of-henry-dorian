@@ -19,6 +19,7 @@ namespace dorian::gameplay {
 
 struct RavenActor {
     math::Vec3 pos{};
+    math::Vec3 prev_pos{};
     bool flying{false};
     float wing_t{0.0f};
     float vx{0.0f};

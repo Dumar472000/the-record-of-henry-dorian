@@ -29,11 +29,13 @@ public:
     void build_batch(const gameplay::Day5Slice& slice,
                      const assets::SpriteAtlas& atlas,
                      render::SpriteBatchQueue& batch,
-                     float alpha) const noexcept;
+                     float alpha,
+                     float snap_scale = 1.0f) const noexcept;
 
     void sync_frame_params(const gameplay::Day5Slice& slice,
                            render::FrameParams& params,
-                           float alpha) const noexcept;
+                           float alpha,
+                           float snap_scale = 1.0f) const noexcept;
 
 private:
     struct Snowflake {

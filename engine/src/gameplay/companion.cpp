@@ -21,6 +21,7 @@ CompanionStepResult step_companion(CompanionState& state,
                                    bool call_just_pressed,
                                    float dt_sec) noexcept {
     CompanionStepResult res{};
+    state.prev_pos = state.pos;
     if (dt_sec <= 0.0f) {
         return res;
     }

@@ -125,14 +125,13 @@ void ProloguePresenter::update_visuals(const gameplay::PrologueScene& scene,
 void ProloguePresenter::sync_frame_params(const gameplay::PrologueScene& scene,
                                           render::FrameParams& params,
                                           float alpha,
-                                          float transition_fade) const noexcept {
+                                          float transition_fade,
+                                          float snap_scale) const noexcept {
+    (void)snap_scale;
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
-    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
-    const math::Vec2 cam_frac{cam.x - cam_int.x, cam.y - cam_int.y};
 
     params.time_sec = scene.elapsed_sec();
     params.camera_pos = cam;
-    params.camera_frac = scene.journal_open() ? math::Vec2{0.0f, 0.0f} : cam_frac;
     params.palette = render::ActPalette::PrologueMonet;
 
     // Zero warm fire/Dhurwin pastel bleed in the Prologue (pure Monet nocturne reality)
@@ -159,15 +158,16 @@ void ProloguePresenter::sync_frame_params(const gameplay::PrologueScene& scene,
 void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
                                     const assets::SpriteAtlas& atlas,
                                     render::SpriteBatchQueue& batch,
-                                    float alpha) const noexcept {
+                                    float alpha,
+                                    float snap_scale) const noexcept {
     batch.clear();
 
+    const float safe_scale = (snap_scale >= 1.0f) ? snap_scale : 1.0f;
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
-    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
 
     if (scene.journal_open()) {
         render::pixel_ui::push_journal_pages(batch, scene.narrative().journal());
-        batch.build(cam_int);
+        batch.build(cam, 1.0f);
         return;
     }
 
@@ -331,7 +331,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
     }
 
     // --- 4. Playable Henry Dorian (City Coat) ---
-    math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
+    const math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
     assets::SpriteId h_id = ids_.henry_idle;
     if (scene.henry_breathing()) {
         h_id = ids_.henry_breath;
@@ -340,7 +340,6 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
     } else if (scene.henry_moving()) {
         const int stride = static_cast<int>(scene.henry_anim_t()) & 1;
         h_id = (stride == 0) ? ids_.henry_walk_0 : ids_.henry_walk_1;
-        henry.z += (stride == 1) ? 1.0f : 0.0f;
     }
     const std::uint8_t h_flags =
         render::SpriteFlags::CastContactShadow |
@@ -380,8 +379,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
             {24.0f / 255.0f, 28.0f / 255.0f, 50.0f / 255.0f, scene.blackout_fade()});
     }
 
-    const float pad = static_cast<float>(render::kOverscanPad);
-    batch.build(cam_int, {pad, pad});
+    batch.build(cam, safe_scale);
 }
 
 } // namespace dorian::game

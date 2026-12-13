@@ -12,9 +12,6 @@ namespace dorian::render {
 
 inline constexpr int kInternalWidth = 480;
 inline constexpr int kInternalHeight = 270;
-inline constexpr int kOverscanPad = 1;
-inline constexpr int kWorldTargetWidth = kInternalWidth + kOverscanPad * 2;
-inline constexpr int kWorldTargetHeight = kInternalHeight + kOverscanPad * 2;
 
 inline constexpr float kEffectCrispPixel = 0.0f;
 inline constexpr float kEffectCrayon = 1.0f;
@@ -99,9 +96,10 @@ public:
     void push(const SpriteDrawCommand& cmd);
     void push_ui_rect(float x, float y, float w, float h, ColorRGBA color) noexcept;
 
-    /// Sorts dynamic world sprites and emits crisp integer-snapped quads in O(N) per layer.
-    /// Optional `world_offset` (e.g. {1, 1} for 482x272 overscan) shifts world-space quads only.
-    void build(math::Vec2 camera_pos, math::Vec2 world_offset = {}) noexcept;
+    /// Sorts dynamic world sprites and emits crisp pixel-snapped quads in O(N) per layer.
+    /// `snap_scale` (1.0..4.0) snaps sprite corners to exact target pixels so moving entities
+    /// glide at native monitor resolution without sawtooth jitter while every texel stays SxS sharp.
+    void build(math::Vec2 camera_pos, float snap_scale = 1.0f) noexcept;
 
     [[nodiscard]] const std::vector<SpriteVertex>& vertices() const noexcept { return vertices_; }
     [[nodiscard]] const std::vector<std::uint32_t>& indices() const noexcept { return indices_; }
