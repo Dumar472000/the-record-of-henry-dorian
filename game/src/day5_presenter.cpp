@@ -250,16 +250,16 @@ void Day5Presenter::update_visuals(const gameplay::Day5Slice& slice,
 
 void Day5Presenter::sync_frame_params(const gameplay::Day5Slice& slice,
                                       render::FrameParams& params,
-                                      float alpha) const noexcept {
+                                      float alpha,
+                                      float snap_scale) const noexcept {
+    (void)snap_scale;
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(slice, alpha);
-    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
-    const math::Vec2 cam_frac{cam.x - cam_int.x, cam.y - cam_int.y};
-    const math::Vec2 fire_screen = math::project_oblique(slice.fire_pos()) - cam_int;
-    const math::Vec2 dh_screen = math::project_oblique(slice.companion().pos) - cam_int;
+    const math::Vec3 dh_pos = math::lerp(slice.companion().prev_pos, slice.companion().pos, alpha);
+    const math::Vec2 fire_screen = math::project_oblique(slice.fire_pos()) - cam;
+    const math::Vec2 dh_screen = math::project_oblique(dh_pos) - cam;
 
     params.time_sec = slice.elapsed_sec();
     params.camera_pos = cam;
-    params.camera_frac = slice.journal_open() ? math::Vec2{0.0f, 0.0f} : cam_frac;
     params.fire_screen_px = {fire_screen.x, fire_screen.y - 6.0f};
     params.fire_radius_px = slice.firecraft().lit ? 96.0f : 1.0f;
     params.fire_intensity = slice.firecraft().lit ? 1.0f : 0.0f;
@@ -285,16 +285,17 @@ void Day5Presenter::sync_frame_params(const gameplay::Day5Slice& slice,
 void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
                                 const assets::SpriteAtlas& atlas,
                                 render::SpriteBatchQueue& batch,
-                                float alpha) const noexcept {
+                                float alpha,
+                                float snap_scale) const noexcept {
     batch.clear();
 
+    const float safe_scale = (snap_scale >= 1.0f) ? snap_scale : 1.0f;
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(slice, alpha);
-    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
 
     // If Henry's Sketchbook Journal is open, emit ONLY the crisp Journal ink pages
     if (slice.journal_open()) {
         render::pixel_ui::push_journal_pages(batch, slice.narrative().journal());
-        batch.build(cam_int);
+        batch.build(cam, 1.0f);
         return;
     }
 
@@ -540,11 +541,12 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
         } else if (comp.pointing) {
             dh_id = ids_.dhurwin_point;
         }
+        const math::Vec3 dh_pos = math::lerp(comp.prev_pos, comp.pos, alpha);
         const std::uint8_t dh_flags =
             render::SpriteFlags::CastContactShadow |
             (comp.facing_left ? render::SpriteFlags::FlipX : render::SpriteFlags::None);
         push_sprite(dh_id,
-                    comp.pos,
+                    dh_pos,
                     render::RenderLayer::World,
                     0.5f,
                     0.96f,
@@ -553,7 +555,7 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
                     4.0f);
 
         push_sprite(ids_.dhurwin_aura,
-                    {comp.pos.x, comp.pos.y - 14.0f, comp.pos.z},
+                    {dh_pos.x, dh_pos.y - 14.0f, dh_pos.z},
                     render::RenderLayer::CrayonEmissive,
                     0.5f,
                     0.5f,
@@ -565,7 +567,7 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
     }
 
     // --- 6. Playable Henry Dorian ---
-    math::Vec3 henry = math::lerp(slice.henry_prev_pos(), slice.henry_pos(), alpha);
+    const math::Vec3 henry = math::lerp(slice.henry_prev_pos(), slice.henry_pos(), alpha);
     assets::SpriteId h_id = ids_.henry_idle_0;
     if (slice.firecraft().active) {
         h_id = ids_.henry_flint;
@@ -574,7 +576,6 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
     } else if (slice.henry_moving()) {
         const int stride = static_cast<int>(slice.henry_anim_t()) & 1;
         h_id = (stride == 0) ? ids_.henry_walk_0 : ids_.henry_walk_1;
-        henry.z += (stride == 1) ? 1.0f : 0.0f;
     } else if (slice.henry_shivering()) {
         h_id = ids_.henry_shiver;
     }
@@ -628,8 +629,7 @@ void Day5Presenter::build_batch(const gameplay::Day5Slice& slice,
         render::pixel_ui::push_context_prompt(batch, slice.context_prompt());
     }
 
-    const float pad = static_cast<float>(render::kOverscanPad);
-    batch.build(cam_int, {pad, pad});
+    batch.build(cam, safe_scale);
 }
 
 } // namespace dorian::game

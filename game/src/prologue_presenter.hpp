@@ -28,12 +28,14 @@ public:
     void build_batch(const gameplay::PrologueScene& scene,
                      const assets::SpriteAtlas& atlas,
                      render::SpriteBatchQueue& batch,
-                     float alpha) const noexcept;
+                     float alpha,
+                     float snap_scale = 1.0f) const noexcept;
 
     void sync_frame_params(const gameplay::PrologueScene& scene,
                            render::FrameParams& params,
                            float alpha,
-                           float transition_fade = 0.0f) const noexcept;
+                           float transition_fade = 0.0f,
+                           float snap_scale = 1.0f) const noexcept;
 
 private:
     struct MistWisp {

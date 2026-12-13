@@ -43,6 +43,7 @@ struct CompanionState {
 
     DhurwinPhase phase{DhurwinPhase::Hidden};
     math::Vec3 pos{};
+    math::Vec3 prev_pos{};
     bool facing_left{true};
     bool moving{false};
     bool pointing{false};

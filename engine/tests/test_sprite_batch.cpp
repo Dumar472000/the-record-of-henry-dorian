@@ -159,7 +159,7 @@ TEST_CASE("SpriteBatchQueue push_ui_rect emits integer-snapped UI quads with zer
 
     batch.push_ui_rect(12.3f, 24.7f, 40.0f, 10.0f, {0.9f, 0.8f, 0.7f, 1.0f});
     batch.push_ui_rect(100.0f, 200.0f, 6.0f, 1.0f, {0.2f, 0.3f, 0.4f, 0.8f});
-    batch.build({55.5f, 33.2f}, {1.0f, 1.0f});
+    batch.build({55.5f, 33.2f}, 1.0f);
 
     CHECK(batch.vertices().capacity() == cap_v);
     CHECK(batch.indices().capacity() == cap_i);
@@ -167,7 +167,7 @@ TEST_CASE("SpriteBatchQueue push_ui_rect emits integer-snapped UI quads with zer
     REQUIRE(batch.ui_span().index_count == 12U);
     CHECK(batch.ui_span().first_index == 0U);
 
-    // UI rects stay unshifted in 480x270 screen space regardless of camera or overscan offset
+    // UI rects stay unshifted in 480x270 screen space regardless of camera or snap scale
     const auto& v0 = batch.vertices()[0];
     const auto& v2 = batch.vertices()[2];
     CHECK(v0.x == doctest::Approx(12.0f));
@@ -175,4 +175,69 @@ TEST_CASE("SpriteBatchQueue push_ui_rect emits integer-snapped UI quads with zer
     CHECK(v2.x == doctest::Approx(52.0f));
     CHECK(v2.y == doctest::Approx(35.0f));
     CHECK(v0.effect_tag == doctest::Approx(dorian::render::kEffectSolidTint));
+}
+
+TEST_CASE("SpriteBatchQueue snap_scale eliminates moving-player diagonal sawtooth jitter") {
+    dorian::render::SpriteBatchQueue batch;
+    batch.reserve(16);
+
+    const dorian::assets::SpriteRegion henry_region{24, 30, 0.0f, 0.0f, 0.25f, 0.5f};
+    const dorian::assets::SpriteRegion tile_region{16, 16, 0.0f, 0.0f, 0.25f, 0.25f};
+    constexpr float kScale = 4.0f; // 1920x1080 integer scale
+
+    // Simulate Henry walking diagonally with a steady non-integer camera damping lag (+6.3, +4.7).
+    // On a 1x target shifted by cam_frac, Henry sawtooth-vibrates +-1 logical px (4 monitor px);
+    // at snap_scale=4, Henry's screen coords stay rock-solid within 0.25 logical px (<=1 monitor px)!
+    float min_sx = 1e9f;
+    float max_sx = -1e9f;
+    float min_sy = 1e9f;
+    float max_sy = -1e9f;
+
+    for (int step = 0; step < 60; ++step) {
+        const float t = static_cast<float>(step) * 0.22f;
+        const dorian::math::Vec2 cam{100.0f + t, 80.0f + t};
+        const dorian::math::Vec3 henry{cam.x + 246.3f, cam.y + 139.7f, 0.0f};
+
+        batch.clear();
+        // Adjacent stationary tiles must have zero hairline seam gaps at every fractional camera position
+        dorian::render::SpriteDrawCommand tile0{};
+        tile0.world_pos = {160.0f, 160.0f, 0.0f};
+        tile0.region = tile_region;
+        tile0.anchor_x = 0.0f;
+        tile0.anchor_y = 0.0f;
+        tile0.layer = dorian::render::RenderLayer::TerrainGround;
+        batch.push(tile0);
+
+        dorian::render::SpriteDrawCommand tile1 = tile0;
+        tile1.world_pos.x = 176.0f;
+        batch.push(tile1);
+
+        dorian::render::SpriteDrawCommand player{};
+        player.world_pos = henry;
+        player.region = henry_region;
+        player.anchor_x = 0.5f;
+        player.anchor_y = 1.0f;
+        player.layer = dorian::render::RenderLayer::World;
+        batch.push(player);
+
+        batch.build(cam, kScale);
+        REQUIRE(batch.vertices().size() == 12U);
+
+        // Tile 0 right edge must equal Tile 1 left edge identically (zero tile seams!)
+        CHECK(batch.vertices()[1].x == doctest::Approx(batch.vertices()[4].x));
+        // Player sprite width/height must stay exact logical integers (zero mixels!)
+        const auto& p0 = batch.vertices()[8];
+        const auto& p2 = batch.vertices()[10];
+        CHECK((p2.x - p0.x) == doctest::Approx(24.0f));
+        CHECK((p2.y - p0.y) == doctest::Approx(30.0f));
+
+        min_sx = std::min(min_sx, p0.x);
+        max_sx = std::max(max_sx, p0.x);
+        min_sy = std::min(min_sy, p0.y);
+        max_sy = std::max(max_sy, p0.y);
+    }
+
+    // Total variation across 60 diagonal steps must be literally ZERO (no sawtooth jitter!)
+    CHECK((max_sx - min_sx) <= 0.001f);
+    CHECK((max_sy - min_sy) <= 0.001f);
 }

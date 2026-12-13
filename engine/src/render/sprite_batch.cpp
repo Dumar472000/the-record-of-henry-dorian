@@ -143,6 +143,8 @@ namespace {
 inline void write_sprite_quad(const SpriteDrawCommand& cmd,
                               float cam_x,
                               float cam_y,
+                              float snap_scale,
+                              float inv_snap_scale,
                               SpriteVertex*& v_out,
                               std::uint32_t*& i_out,
                               std::uint32_t& base_vertex) noexcept {
@@ -153,9 +155,9 @@ inline void write_sprite_quad(const SpriteDrawCommand& cmd,
     const float h = cmd.custom_height > 0.0f ? std::round(cmd.custom_height)
                                              : static_cast<float>(cmd.region.height);
 
-    // Snap top-left to exact integer pixel on canvas (zero mixels!)
-    const float left = std::floor(sx - cam_x - w * cmd.anchor_x + 0.5f);
-    const float top = std::floor(sy - cam_y - h * cmd.anchor_y + 0.5f);
+    // Snap top-left to exact viewport-scale pixel (zero mixels, zero moving-sprite sawtooth jitter!)
+    const float left = std::floor((sx - cam_x - w * cmd.anchor_x) * snap_scale + 0.5f) * inv_snap_scale;
+    const float top = std::floor((sy - cam_y - h * cmd.anchor_y) * snap_scale + 0.5f) * inv_snap_scale;
     const float right = left + w;
     const float bottom = top + h;
 
@@ -190,7 +192,7 @@ inline void write_sprite_quad(const SpriteDrawCommand& cmd,
 
 } // namespace
 
-void SpriteBatchQueue::build(math::Vec2 camera_pos, math::Vec2 world_offset) noexcept {
+void SpriteBatchQueue::build(math::Vec2 camera_pos, float snap_scale) noexcept {
     world_span_ = {};
     crayon_span_ = {};
     weather_span_ = {};
@@ -225,8 +227,15 @@ void SpriteBatchQueue::build(math::Vec2 camera_pos, math::Vec2 world_offset) noe
         return a.order < b.order;
     });
 
-    const float cam_x = std::floor(camera_pos.x + 0.5f) - std::floor(world_offset.x + 0.5f);
-    const float cam_y = std::floor(camera_pos.y + 0.5f) - std::floor(world_offset.y + 0.5f);
+    const float s = (snap_scale >= 1.0f) ? snap_scale : 1.0f;
+    const float inv_s = 1.0f / s;
+    // Snap terrain camera once so adjacent integer-placed tiles share exact bit-identical seams;
+    // keep exact continuous camera_pos for World/Shadow/Crayon/Weather so moving characters
+    // tracking the camera have literally ZERO sawtooth jitter (0.0px variance)!
+    const float terrain_cam_x = std::floor(camera_pos.x * s + 0.5f) * inv_s;
+    const float terrain_cam_y = std::floor(camera_pos.y * s + 0.5f) * inv_s;
+    const float cam_x = camera_pos.x;
+    const float cam_y = camera_pos.y;
 
     SpriteVertex* v_out = vertices_.data();
     std::uint32_t* i_out = indices_.data();
@@ -239,35 +248,36 @@ void SpriteBatchQueue::build(math::Vec2 camera_pos, math::Vec2 world_offset) noe
         const SpriteDrawCommand* data = bucket.data();
         const std::size_t n = bucket.size();
         for (std::size_t k = 0; k < n; ++k) {
-            write_sprite_quad(data[k], cam_x, cam_y, v_out, i_out, base_vertex);
+            write_sprite_quad(
+                data[k], terrain_cam_x, terrain_cam_y, s, inv_s, v_out, i_out, base_vertex);
         }
     }
     for (const SpriteDrawCommand& cmd : shadow_items_) {
-        write_sprite_quad(cmd, cam_x, cam_y, v_out, i_out, base_vertex);
+        write_sprite_quad(cmd, cam_x, cam_y, s, inv_s, v_out, i_out, base_vertex);
     }
     for (const WorldSortItem& item : world_items_) {
-        write_sprite_quad(item.cmd, cam_x, cam_y, v_out, i_out, base_vertex);
+        write_sprite_quad(item.cmd, cam_x, cam_y, s, inv_s, v_out, i_out, base_vertex);
     }
 
     // 2. CrayonEmissive span (Pass 2 boiling pastel/crayon layer)
     crayon_span_.first_index = world_span_.first_index + world_span_.index_count;
     crayon_span_.index_count = static_cast<std::uint32_t>(crayon_quads * 6U);
     for (const SpriteDrawCommand& cmd : crayon_items_) {
-        write_sprite_quad(cmd, cam_x, cam_y, v_out, i_out, base_vertex);
+        write_sprite_quad(cmd, cam_x, cam_y, s, inv_s, v_out, i_out, base_vertex);
     }
 
     // 3. Weather span (falling snow, drifting mist motes, rising embers)
     weather_span_.first_index = crayon_span_.first_index + crayon_span_.index_count;
     weather_span_.index_count = static_cast<std::uint32_t>(weather_quads * 6U);
     for (const SpriteDrawCommand& cmd : weather_items_) {
-        write_sprite_quad(cmd, cam_x, cam_y, v_out, i_out, base_vertex);
+        write_sprite_quad(cmd, cam_x, cam_y, s, inv_s, v_out, i_out, base_vertex);
     }
 
-    // 4. Ui span in unshifted 480x270 screen-pixel space (zero sub-pixel jitter!)
+    // 4. Ui span on the crisp 480x270 integer grid
     ui_span_.first_index = weather_span_.first_index + weather_span_.index_count;
     ui_span_.index_count = static_cast<std::uint32_t>(ui_quads * 6U);
     for (const SpriteDrawCommand& cmd : ui_items_) {
-        write_sprite_quad(cmd, 0.0f, 0.0f, v_out, i_out, base_vertex);
+        write_sprite_quad(cmd, 0.0f, 0.0f, 1.0f, 1.0f, v_out, i_out, base_vertex);
     }
     const UiRectCommand* rects = ui_rects_.data();
     const std::size_t rect_count = ui_rects_.size();

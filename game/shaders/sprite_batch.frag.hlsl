@@ -13,7 +13,8 @@ struct PSIn {
 float4 main(PSIn input) : SV_Target0 {
     // Contact shadow mode (effect_tag == 2.0): crisp pixelated oblique oval in Alpine Blue-Gray
     if (input.effect_tag > 1.5 && input.effect_tag < 2.5) {
-        float2 p = input.uv * 2.0 - 1.0;
+        float2 q = (floor(input.uv * float2(16.0, 8.0)) + 0.5) / float2(16.0, 8.0);
+        float2 p = q * 2.0 - 1.0;
         float dist_sq = dot(p, p);
         clip(1.0 - dist_sq);
         float rim = (dist_sq > 0.72) ? 0.62 : 1.0;

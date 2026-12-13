@@ -137,6 +137,7 @@ void Day5Slice::reset() {
     companion_ = CompanionState{};
     companion_.phase = DhurwinPhase::Hidden;
     companion_.pos = {566.0f, 258.0f, 24.0f};
+    companion_.prev_pos = companion_.pos;
     companion_.hints = {{
         {0U, {290.0f, 368.0f, 12.0f}, false, false}, // Chalked pine stump
         {1U, {532.0f, 272.0f, 24.0f}, false, true},  // Balanced shepherd cairn
@@ -332,7 +333,7 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
         resting_flags = res.resting_flags;
 
         if (henry_moving_) {
-            henry_anim_t_ += dt_sec * 6.5f;
+            henry_anim_t_ += dt_sec * (in_deep_snow ? 4.8f : 6.0f);
             step_timer_ += dt_sec;
             const float cadence = in_deep_snow ? 0.36f : 0.27f;
             if (step_timer_ >= cadence) {

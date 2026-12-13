@@ -1,6 +1,6 @@
 // Pass 4: Unified Cold-Press Paper Canvas Composite + Diegetic Frost/Dread Vignette
-// Composites the crisp sub-pixel-shifted 482x272 pixel world (POINT filtered, zero mixels!)
-// over the smooth 960x540 Monet watercolor sky (LINEAR filtered, zero jitter!), then multiplies
+// Composites the native-scale crisp pixel-art world (POINT filtered, zero mixels, zero jitter!)
+// over the smooth 960x540 Monet watercolor sky (LINEAR filtered), then multiplies
 // seamless cold-press cotton paper at 10-18% opacity with continuous camera drift.
 
 Texture2D    uGradedTex  : register(t0, space2);
@@ -15,7 +15,6 @@ SamplerState uSkySamp    : register(s3, space2);
 cbuffer PaperParams : register(b0, space3) {
     float4 uPaper;      // x=paper_opacity (0.14), y=cam_x, z=cam_y, w=time_sec
     float4 uSurvival;   // x=warmth (0..100), y=dread (0..100), z=collapse_fade (0..1), w=journal_open (0/1)
-    float4 uCameraFrac; // xy=subpixel cam_frac [0,1), zw=(480, 270) logical canvas
 };
 
 struct PSIn {
@@ -26,13 +25,11 @@ struct PSIn {
 float4 main(PSIn input) : SV_Target0 {
     float3 col;
     if (uSurvival.w < 0.5) {
-        // 1. Silky smooth continuous-parallax Monet watercolor backdrop (zero jitter!)
+        // 1. Silky smooth continuous-parallax Monet watercolor backdrop
         float3 sky_col = uSkyTex.Sample(uSkySamp, input.uv).rgb;
 
-        // 2. Crisp nearest-neighbor 482x272 pixel-art world shifted smoothly by cam_frac (zero mixels!)
-        float2 world_px = input.uv * uCameraFrac.zw + float2(1.0, 1.0) + uCameraFrac.xy;
-        float2 sample_uv = world_px / (uCameraFrac.zw + float2(2.0, 2.0));
-        float4 world = uGradedTex.Sample(uPointSamp, sample_uv);
+        // 2. Crisp 1:1 viewport-scale pixel-art world (zero overscan sawtooth jitter!)
+        float4 world = uGradedTex.Sample(uPointSamp, input.uv);
 
         // Premultiplied alpha composite over watercolor sky (zero dark edge halos!)
         col = sky_col * (1.0 - world.a) + world.rgb;

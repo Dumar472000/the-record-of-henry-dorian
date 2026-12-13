@@ -12,9 +12,9 @@ SamplerState uToothSamp : register(s2, space2);
 
 cbuffer CrayonParams : register(b0, space3) {
     float4 uParams;     // x=time_sec, y=boil_fps (7.0), z=jitter_scale (0..1), w=wax_tooth_strength
-    float4 uFirePos;    // xy=fire_px on 482x272, z=radius_px, w=intensity
-    float4 uDhurwinPos; // xy=dhurwin_px on 482x272, z=radius_px, w=call_pulse (0..1)
-    float4 uCanvas;     // xy=(482, 272), zw=(cam_int_x, cam_int_y)
+    float4 uFirePos;    // xy=fire_px on 480x270, z=radius_px, w=intensity
+    float4 uDhurwinPos; // xy=dhurwin_px on 480x270, z=radius_px, w=call_pulse (0..1)
+    float4 uCanvas;     // xy=(480, 270), zw=(cam_x, cam_y)
 };
 
 struct PSIn {
@@ -43,8 +43,8 @@ float bayer4x4(int2 px) {
 float4 main(PSIn input) : SV_Target0 {
     float2 texel_size = 1.0 / uCanvas.xy;
     float2 px_coord = input.uv * uCanvas.xy;
-    // Lock boil cells and Bayer stippling to exact world coordinates so panning never crawls!
-    float2 world_px = px_coord - float2(1.0, 1.0) + uCanvas.zw;
+    // Lock boil cells and Bayer stippling to exact 480x270 world art-pixel coordinates!
+    float2 world_px = px_coord + uCanvas.zw;
     int2 world_ipx = int2(floor(world_px));
 
     float4 world = uWorldTex.Sample(uWorldSamp, input.uv);

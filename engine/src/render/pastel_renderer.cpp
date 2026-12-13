@@ -56,7 +56,6 @@ struct GradeUniforms {
 struct PaperUniforms {
     float paper[4];
     float survival[4];
-    float camera_frac[4];
 };
 
 struct BlitUniforms {
@@ -67,14 +66,13 @@ static_assert(sizeof(SkyUniforms) == 80);
 static_assert(sizeof(SpriteVertUniforms) == 16);
 static_assert(sizeof(CrayonUniforms) == 64);
 static_assert(sizeof(GradeUniforms) == 64);
-static_assert(sizeof(PaperUniforms) == 48);
+static_assert(sizeof(PaperUniforms) == 32);
 static_assert(sizeof(BlitUniforms) == 16);
 
 GradeUniforms palette_uniforms_for(ActPalette pal, const FrameParams& params) noexcept {
     GradeUniforms g{};
-    const float pad = static_cast<float>(kOverscanPad);
-    g.warm_center[0] = (params.fire_screen_px.x + pad) / static_cast<float>(kWorldTargetWidth);
-    g.warm_center[1] = (params.fire_screen_px.y + pad) / static_cast<float>(kWorldTargetHeight);
+    g.warm_center[0] = params.fire_screen_px.x / static_cast<float>(kInternalWidth);
+    g.warm_center[1] = params.fire_screen_px.y / static_cast<float>(kInternalHeight);
     g.warm_center[2] = 0.42f;
     g.warm_center[3] = params.fire_intensity;
 
@@ -387,18 +385,14 @@ std::optional<PastelRenderer> PastelRenderer::create(const GpuContext& gpu,
     constexpr std::uint32_t kSkyTargetH = static_cast<std::uint32_t>(kInternalHeight * 2);
     r.sky_target_ = create_render_target(r.device_, kSkyTargetW, kSkyTargetH, kInternalFmt, out_error);
     if (!r.sky_target_) return std::nullopt;
-    r.world_target_ = create_render_target(
-        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
-    if (!r.world_target_) return std::nullopt;
-    r.crayon_target_ = create_render_target(
-        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
-    if (!r.crayon_target_) return std::nullopt;
-    r.crayon_comp_target_ = create_render_target(
-        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
-    if (!r.crayon_comp_target_) return std::nullopt;
-    r.graded_target_ = create_render_target(
-        r.device_, kWorldTargetWidth, kWorldTargetHeight, kInternalFmt, out_error);
-    if (!r.graded_target_) return std::nullopt;
+
+    int win_w = kInternalWidth * 2;
+    int win_h = kInternalHeight * 2;
+    (void)SDL_GetWindowSizeInPixels(r.window_, &win_w, &win_h);
+    const ViewportRect initial_vp = compute_integer_viewport(win_w, win_h);
+    if (!r.ensure_target_scale(initial_vp.scale, out_error)) {
+        return std::nullopt;
+    }
 
     r.atlas_tex_ = load_png_texture(r.device_, assets.sprite_atlas_png, out_error);
     if (!r.atlas_tex_) return std::nullopt;
@@ -570,6 +564,53 @@ bool PastelRenderer::build_pipelines(bool force_recompile,
     return true;
 }
 
+bool PastelRenderer::ensure_target_scale(int desired_scale, std::string& out_error) {
+    const int clamped = std::clamp(desired_scale, 1, kMaxRenderScale);
+    if (clamped == target_scale_ && world_target_ && crayon_target_ && crayon_comp_target_ &&
+        graded_target_) {
+        return true;
+    }
+    constexpr auto kInternalFmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    const auto w = static_cast<std::uint32_t>(kInternalWidth * clamped);
+    const auto h = static_cast<std::uint32_t>(kInternalHeight * clamped);
+
+    auto next_world = create_render_target(device_, w, h, kInternalFmt, out_error);
+    if (!next_world) return false;
+    auto next_crayon = create_render_target(device_, w, h, kInternalFmt, out_error);
+    if (!next_crayon) return false;
+    auto next_comp = create_render_target(device_, w, h, kInternalFmt, out_error);
+    if (!next_comp) return false;
+    auto next_graded = create_render_target(device_, w, h, kInternalFmt, out_error);
+    if (!next_graded) return false;
+
+    if (target_scale_ > 0) {
+        SDL_WaitForGPUIdle(device_);
+    }
+    world_target_ = std::move(next_world);
+    crayon_target_ = std::move(next_crayon);
+    crayon_comp_target_ = std::move(next_comp);
+    graded_target_ = std::move(next_graded);
+    target_scale_ = clamped;
+    return true;
+}
+
+int PastelRenderer::sync_target_scale() noexcept {
+    if (device_ == nullptr || window_ == nullptr) {
+        return std::max(1, target_scale_);
+    }
+    int win_w = 0;
+    int win_h = 0;
+    if (SDL_GetWindowSizeInPixels(window_, &win_w, &win_h) && win_w > 0 && win_h > 0) {
+        const ViewportRect vp = compute_integer_viewport(win_w, win_h);
+        const int desired = std::clamp(vp.scale, 1, kMaxRenderScale);
+        if (desired != target_scale_) {
+            std::string ignored_err;
+            (void)ensure_target_scale(desired, ignored_err);
+        }
+    }
+    return std::max(1, target_scale_);
+}
+
 bool PastelRenderer::reload_shaders(std::string& out_error) {
     PipelineSet rebuilt{};
     if (!build_pipelines(true, rebuilt, out_error)) {
@@ -649,15 +690,13 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
                                  static_cast<float>(kInternalHeight * 2),
                                  0.0f,
                                  1.0f};
-    const SDL_GPUViewport internal_vp{0.0f,
-                                      0.0f,
-                                      static_cast<float>(kWorldTargetWidth),
-                                      static_cast<float>(kWorldTargetHeight),
-                                      0.0f,
-                                      1.0f};
-    const float cam_ix = std::floor(params.camera_pos.x);
-    const float cam_iy = std::floor(params.camera_pos.y);
-    const float pad = static_cast<float>(kOverscanPad);
+    const int scale = std::max(1, target_scale_);
+    const SDL_GPUViewport world_vp{0.0f,
+                                   0.0f,
+                                   static_cast<float>(kInternalWidth * scale),
+                                   static_cast<float>(kInternalHeight * scale),
+                                   0.0f,
+                                   1.0f};
     const GradeUniforms grade_cfg = palette_uniforms_for(params.palette, params);
 
     // Skip world/crayon/weather passes when viewing Henry's full-screen Sketchbook Journal
@@ -700,7 +739,7 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         SDL_EndGPURenderPass(pass);
     }
 
-    // --- Pass 1a: Crisp Oblique Pixel-Art World -> world_target_ (482x272 transparent alpha) ---
+    // --- Pass 1a: Crisp Oblique Pixel-Art World -> world_target_ (480*S x 270*S transparent alpha) ---
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = world_target_.get();
@@ -712,9 +751,9 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         const auto world_span = batch.world_span();
         if (world_span.index_count > 0U && vb_bytes > 0U) {
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.world_sprites.get());
-            SDL_SetGPUViewport(pass, &internal_vp);
-            const SpriteVertUniforms u_vp{{static_cast<float>(kWorldTargetWidth),
-                                           static_cast<float>(kWorldTargetHeight),
+            SDL_SetGPUViewport(pass, &world_vp);
+            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
+                                           static_cast<float>(kInternalHeight),
                                            0.0f,
                                            0.0f}};
             SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
@@ -744,10 +783,10 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         const auto crayon_span = batch.crayon_span();
         if (crayon_span.index_count > 0U && vb_bytes > 0U) {
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.crayon_sprites.get());
-            SDL_SetGPUViewport(pass, &internal_vp);
+            SDL_SetGPUViewport(pass, &world_vp);
 
-            const SpriteVertUniforms u_vp{{static_cast<float>(kWorldTargetWidth),
-                                           static_cast<float>(kWorldTargetHeight),
+            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
+                                           static_cast<float>(kInternalHeight),
                                            0.0f,
                                            0.0f}};
             SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
@@ -774,7 +813,7 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
 
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
         SDL_BindGPUGraphicsPipeline(pass, pipelines_.crayon_composite.get());
-        SDL_SetGPUViewport(pass, &internal_vp);
+        SDL_SetGPUViewport(pass, &world_vp);
 
         const std::array<SDL_GPUTextureSamplerBinding, 3> bindings{{
             {world_target_.get(), point_clamp_.get()},
@@ -785,18 +824,18 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
 
         const CrayonUniforms u_crayon{
             {params.time_sec, 7.0f, params.crayon_jitter_scale, 0.65f},
-            {params.fire_screen_px.x + pad,
-             params.fire_screen_px.y + pad,
+            {params.fire_screen_px.x,
+             params.fire_screen_px.y,
              params.fire_radius_px,
              params.fire_intensity},
-            {params.dhurwin_screen_px.x + pad,
-             params.dhurwin_screen_px.y + pad,
+            {params.dhurwin_screen_px.x,
+             params.dhurwin_screen_px.y,
              params.dhurwin_radius_px,
              params.call_dhurwin_pulse},
-            {static_cast<float>(kWorldTargetWidth),
-             static_cast<float>(kWorldTargetHeight),
-             cam_ix,
-             cam_iy},
+            {static_cast<float>(kInternalWidth),
+             static_cast<float>(kInternalHeight),
+             params.camera_pos.x,
+             params.camera_pos.y},
         };
         SDL_PushGPUFragmentUniformData(cmd, 0, &u_crayon, sizeof(u_crayon));
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -805,8 +844,8 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         const auto weather_span = batch.weather_span();
         if (weather_span.index_count > 0U && vb_bytes > 0U) {
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.world_sprites.get());
-            const SpriteVertUniforms u_vp{{static_cast<float>(kWorldTargetWidth),
-                                           static_cast<float>(kWorldTargetHeight),
+            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
+                                           static_cast<float>(kInternalHeight),
                                            0.0f,
                                            0.0f}};
             SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
@@ -827,7 +866,6 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
     } // end if (!(params.journal_open && journal_spread_tex_))
 
     // --- Pass 3: Emotional Palette LUT & Warmth Grading -> graded_target_ ---
-    // (Unshifted crisp 480x270 Diegetic Pixel UI is drawn in Pass 4 so it never sub-pixel jitters!)
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = graded_target_.get();
@@ -835,7 +873,7 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         target.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-        SDL_SetGPUViewport(pass, &internal_vp);
+        SDL_SetGPUViewport(pass, &world_vp);
 
         if (params.journal_open && journal_spread_tex_) {
             SDL_BindGPUGraphicsPipeline(pass, pipelines_.texture_blit.get());
@@ -889,12 +927,9 @@ void PastelRenderer::encode_paper_pass(SDL_GPUCommandBuffer* cmd,
     }};
     SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<Uint32>(bindings.size()));
 
-    const float frac_x = std::clamp(params.camera_frac.x, 0.0f, 0.999f);
-    const float frac_y = std::clamp(params.camera_frac.y, 0.0f, 0.999f);
     const PaperUniforms u_paper{
         {params.paper_opacity, params.camera_pos.x, params.camera_pos.y, params.time_sec},
         {params.warmth, params.dread, params.collapse_fade, params.journal_open ? 1.0f : 0.0f},
-        {frac_x, frac_y, static_cast<float>(kInternalWidth), static_cast<float>(kInternalHeight)},
     };
     SDL_PushGPUFragmentUniformData(cmd, 0, &u_paper, sizeof(u_paper));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -977,6 +1012,9 @@ bool PastelRenderer::capture_to_png(const SpriteBatchQueue& batch,
                                     int scale,
                                     std::string& out_error) {
     const int clamped_scale = std::clamp(scale, 1, 8);
+    if (!ensure_target_scale(std::clamp(clamped_scale, 1, kMaxRenderScale), out_error)) {
+        return false;
+    }
     const std::uint32_t cap_w = static_cast<std::uint32_t>(kInternalWidth * clamped_scale);
     const std::uint32_t cap_h = static_cast<std::uint32_t>(kInternalHeight * clamped_scale);
 
