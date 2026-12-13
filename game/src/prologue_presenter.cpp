@@ -80,13 +80,20 @@ math::Vec2 ProloguePresenter::compute_camera(const gameplay::PrologueScene& scen
     return {target_x, target_y};
 }
 
-void ProloguePresenter::update_visuals(const gameplay::PrologueScene& scene, float dt_sec) noexcept {
-    const math::Vec2 target = compute_camera(scene, 1.0f);
+void ProloguePresenter::update_visuals(const gameplay::PrologueScene& scene,
+                                       float dt_sec,
+                                       float alpha) noexcept {
+    const math::Vec2 target = compute_camera(scene, alpha);
     if (!camera_initialized_) {
         camera_pos_ = target;
         camera_initialized_ = true;
+        for (auto& p : motes_) {
+            p.x = camera_pos_.x + rng_.range_float(-12.0f, static_cast<float>(render::kInternalWidth) + 12.0f);
+            p.y = camera_pos_.y + rng_.range_float(16.0f, static_cast<float>(render::kInternalHeight) + 8.0f);
+        }
     } else {
-        camera_pos_ = math::lerp(camera_pos_, target, std::min(1.0f, dt_sec * 4.5f));
+        const float k = 1.0f - std::exp(-10.0f * std::max(0.0f, dt_sec));
+        camera_pos_ = math::lerp(camera_pos_, target, k);
     }
 
     for (auto& m : mist_) {
@@ -95,12 +102,23 @@ void ProloguePresenter::update_visuals(const gameplay::PrologueScene& scene, flo
             m.x = gameplay::PrologueScene::kWorldWidth + 24.0f;
         }
     }
+    const float min_x = camera_pos_.x - 12.0f;
+    const float min_y = camera_pos_.y + 12.0f;
+    constexpr float kSpanW = static_cast<float>(render::kInternalWidth) + 24.0f;
+    constexpr float kSpanH = static_cast<float>(render::kInternalHeight);
     for (auto& p : motes_) {
         p.x += p.vx * dt_sec;
         p.y += (p.vy + std::sin(scene.elapsed_sec() * 1.1f + p.x * 0.04f) * 2.0f) * dt_sec;
-        if (p.x < -4.0f) p.x += static_cast<float>(render::kInternalWidth) + 8.0f;
-        if (p.y < 12.0f) p.y = static_cast<float>(render::kInternalHeight) - 8.0f;
-        if (p.y > static_cast<float>(render::kInternalHeight) + 4.0f) p.y = 16.0f;
+        if (p.x < min_x) {
+            p.x += kSpanW * std::ceil((min_x - p.x) / kSpanW);
+        } else if (p.x >= min_x + kSpanW) {
+            p.x -= kSpanW * std::ceil((p.x - (min_x + kSpanW)) / kSpanW);
+        }
+        if (p.y < min_y) {
+            p.y += kSpanH * std::ceil((min_y - p.y) / kSpanH);
+        } else if (p.y >= min_y + kSpanH) {
+            p.y -= kSpanH * std::ceil((p.y - (min_y + kSpanH)) / kSpanH);
+        }
     }
 }
 
@@ -109,9 +127,12 @@ void ProloguePresenter::sync_frame_params(const gameplay::PrologueScene& scene,
                                           float alpha,
                                           float transition_fade) const noexcept {
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
+    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
+    const math::Vec2 cam_frac{cam.x - cam_int.x, cam.y - cam_int.y};
 
     params.time_sec = scene.elapsed_sec();
     params.camera_pos = cam;
+    params.camera_frac = scene.journal_open() ? math::Vec2{0.0f, 0.0f} : cam_frac;
     params.palette = render::ActPalette::PrologueMonet;
 
     // Zero warm fire/Dhurwin pastel bleed in the Prologue (pure Monet nocturne reality)
@@ -142,10 +163,11 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
     batch.clear();
 
     const math::Vec2 cam = camera_initialized_ ? camera_pos_ : compute_camera(scene, alpha);
+    const math::Vec2 cam_int{std::floor(cam.x), std::floor(cam.y)};
 
     if (scene.journal_open()) {
         render::pixel_ui::push_journal_pages(batch, scene.narrative().journal());
-        batch.build(cam);
+        batch.build(cam_int);
         return;
     }
 
@@ -175,13 +197,16 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
         batch.push(cmd);
     };
 
-    // --- 1. Moonlit Gravel Highway & Misty Plain Verge (y = 176..320) ---
+    // --- 1. Moonlit Gravel Highway & Misty Plain Verge (frustum-culled + 1-tile overscan) ---
     constexpr int kTileCols = 40;
-    for (int tx = 0; tx < kTileCols; ++tx) {
+    const int min_tx = std::max(-1, static_cast<int>(std::floor(cam.x / 16.0f)) - 1);
+    const int max_tx = std::min(kTileCols, static_cast<int>(std::floor((cam.x + render::kInternalWidth) / 16.0f)) + 2);
+    for (int tx = min_tx; tx <= max_tx; ++tx) {
         const float wx = static_cast<float>(tx) * 16.0f;
+        const int ptx = (tx < 0) ? 0 : tx;
 
         // North plain verge strip (dissolving cleanly into the Monet watercolor horizon)
-        push_sprite(((tx % 3) == 0) ? ids_.verge_plain_1 : ids_.verge_plain_0,
+        push_sprite(((ptx % 3) == 0) ? ids_.verge_plain_1 : ids_.verge_plain_0,
                     {wx, 176.0f, 0.0f},
                     render::RenderLayer::TerrainGround,
                     0.0f,
@@ -199,7 +224,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
         // Damp gravel road lanes (4 rows = 64px wide)
         for (int row = 0; row < 4; ++row) {
             const float wy = 208.0f + static_cast<float>(row) * 16.0f;
-            const bool sheen = ((tx + row * 3) % 5) == 0;
+            const bool sheen = ((ptx + row * 3) % 5) == 0;
             push_sprite(sheen ? ids_.road_gravel_1 : ids_.road_gravel_0,
                         {wx, wy, 0.0f},
                         render::RenderLayer::TerrainGround,
@@ -207,7 +232,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
                         0.0f);
         }
         // Dashed moonlit center line
-        if ((tx % 3) != 0) {
+        if ((ptx % 3) != 0) {
             push_sprite(ids_.road_dash,
                         {wx, 232.0f, 0.0f},
                         render::RenderLayer::TerrainGround,
@@ -225,7 +250,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
                     0.0f,
                     0.0f);
         for (int row = 0; row < 3; ++row) {
-            push_sprite(((tx + row) % 2 == 0) ? ids_.verge_plain_0 : ids_.verge_plain_1,
+            push_sprite(((ptx + row) % 2 == 0) ? ids_.verge_plain_0 : ids_.verge_plain_1,
                         {wx, 288.0f + static_cast<float>(row) * 16.0f, 0.0f},
                         render::RenderLayer::TerrainGround,
                         0.0f,
@@ -246,15 +271,8 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
                     {0.88f, 0.94f, 1.0f, 0.45f});
     }
 
-    // --- 2. Roadside Guardrails & Wind-Bent Scrub Bushes ---
-    const std::array<math::Vec3, 5> guardrails{{
-        {98.0f, 198.0f, 0.0f},
-        {186.0f, 198.0f, 0.0f},
-        {424.0f, 198.0f, 0.0f},
-        {516.0f, 198.0f, 0.0f},
-        {582.0f, 198.0f, 0.0f},
-    }};
-    for (const auto& g : guardrails) {
+    // --- 2. Roadside Guardrails & Wind-Bent Scrub Bushes (single source of truth from PrologueScene) ---
+    for (const auto& g : scene.guardrails()) {
         push_sprite(ids_.road_guardrail,
                     g,
                     render::RenderLayer::World,
@@ -265,12 +283,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
                     4.0f);
     }
 
-    const std::array<math::Vec3, 8> bushes{{
-        {72.0f, 192.0f, 0.0f},  {144.0f, 188.0f, 0.0f}, {252.0f, 190.0f, 0.0f},
-        {384.0f, 190.0f, 0.0f}, {474.0f, 188.0f, 0.0f}, {548.0f, 192.0f, 0.0f},
-        {122.0f, 302.0f, 0.0f}, {468.0f, 304.0f, 0.0f},
-    }};
-    for (const auto& b : bushes) {
+    for (const auto& b : scene.bushes()) {
         push_sprite(ids_.scrub_bush,
                     b,
                     render::RenderLayer::World,
@@ -308,7 +321,7 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
 
     if (scene.trunk_items_found() > 0) {
         push_sprite(ids_.trunk_tools,
-                    {car.x - 54.0f, car.y + 18.0f, 0.0f},
+                    scene.trunk_tools_pos(),
                     render::RenderLayer::World,
                     0.5f,
                     0.90f,
@@ -318,25 +331,26 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
     }
 
     // --- 4. Playable Henry Dorian (City Coat) ---
-    const math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
+    math::Vec3 henry = math::lerp(scene.henry_prev_pos(), scene.henry_pos(), alpha);
     assets::SpriteId h_id = ids_.henry_idle;
     if (scene.henry_breathing()) {
         h_id = ids_.henry_breath;
     } else if (scene.henry_crouching()) {
         h_id = ids_.henry_crouch;
     } else if (scene.henry_moving()) {
-        h_id = (static_cast<int>(scene.henry_anim_t()) & 1) == 0 ? ids_.henry_walk_0
-                                                                 : ids_.henry_walk_1;
+        const int stride = static_cast<int>(scene.henry_anim_t()) & 1;
+        h_id = (stride == 0) ? ids_.henry_walk_0 : ids_.henry_walk_1;
+        henry.z += (stride == 1) ? 1.0f : 0.0f;
     }
     const std::uint8_t h_flags =
         render::SpriteFlags::CastContactShadow |
         (scene.henry_facing_left() ? render::SpriteFlags::FlipX : render::SpriteFlags::None);
     push_sprite(h_id, henry, render::RenderLayer::World, 0.5f, 0.96f, h_flags, 8.0f, 3.5f);
 
-    // --- 5. Subtle Drifting Moonlit Mist Motes ---
+    // --- 5. Subtle World-Space Drifting Moonlit Mist Motes (zero sawtooth camera jitter!) ---
     for (const auto& p : motes_) {
         push_sprite(ids_.moon_mote,
-                    {p.x + cam.x, p.y + cam.y, 0.0f},
+                    {p.x, p.y, 0.0f},
                     render::RenderLayer::Weather,
                     0.5f,
                     0.5f,
@@ -366,7 +380,8 @@ void ProloguePresenter::build_batch(const gameplay::PrologueScene& scene,
             {24.0f / 255.0f, 28.0f / 255.0f, 50.0f / 255.0f, scene.blackout_fade()});
     }
 
-    batch.build(cam);
+    const float pad = static_cast<float>(render::kOverscanPad);
+    batch.build(cam_int, {pad, pad});
 }
 
 } // namespace dorian::game

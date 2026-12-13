@@ -3,6 +3,7 @@
 #include "dorian/assets/sprite_atlas.hpp"
 #include "dorian/math/vec.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,6 +12,9 @@ namespace dorian::render {
 
 inline constexpr int kInternalWidth = 480;
 inline constexpr int kInternalHeight = 270;
+inline constexpr int kOverscanPad = 1;
+inline constexpr int kWorldTargetWidth = kInternalWidth + kOverscanPad * 2;
+inline constexpr int kWorldTargetHeight = kInternalHeight + kOverscanPad * 2;
 
 inline constexpr float kEffectCrispPixel = 0.0f;
 inline constexpr float kEffectCrayon = 1.0f;
@@ -93,9 +97,11 @@ public:
     void reserve(std::size_t max_sprites);
     void clear() noexcept;
     void push(const SpriteDrawCommand& cmd);
+    void push_ui_rect(float x, float y, float w, float h, ColorRGBA color) noexcept;
 
-    /// Sorts queued sprites and emits crisp integer-snapped quads for World and Crayon passes.
-    void build(math::Vec2 camera_pos) noexcept;
+    /// Sorts dynamic world sprites and emits crisp integer-snapped quads in O(N) per layer.
+    /// Optional `world_offset` (e.g. {1, 1} for 482x272 overscan) shifts world-space quads only.
+    void build(math::Vec2 camera_pos, math::Vec2 world_offset = {}) noexcept;
 
     [[nodiscard]] const std::vector<SpriteVertex>& vertices() const noexcept { return vertices_; }
     [[nodiscard]] const std::vector<std::uint32_t>& indices() const noexcept { return indices_; }
@@ -105,17 +111,32 @@ public:
     [[nodiscard]] BatchSpan ui_span() const noexcept { return ui_span_; }
 
 private:
-    struct SortItem {
-        std::uint8_t layer{0};
+    static constexpr std::size_t kTerrainBuckets = 8U;
+
+    struct WorldSortItem {
         float sort_y{0.0f};
         float sort_z{0.0f};
         std::uint32_t order{0};
         SpriteDrawCommand cmd{};
     };
 
-    void emit_quad(const SpriteDrawCommand& cmd, float cam_x, float cam_y) noexcept;
+    struct UiRectCommand {
+        float x{0.0f};
+        float y{0.0f};
+        float w{0.0f};
+        float h{0.0f};
+        ColorRGBA tint{};
+    };
 
-    std::vector<SortItem> items_;
+    std::array<std::vector<SpriteDrawCommand>, kTerrainBuckets> terrain_buckets_{};
+    std::vector<SpriteDrawCommand> shadow_items_;
+    std::vector<WorldSortItem> world_items_;
+    std::vector<SpriteDrawCommand> crayon_items_;
+    std::vector<SpriteDrawCommand> weather_items_;
+    std::vector<SpriteDrawCommand> ui_items_;
+    std::vector<UiRectCommand> ui_rects_;
+    std::uint32_t next_order_{0U};
+
     std::vector<SpriteVertex> vertices_;
     std::vector<std::uint32_t> indices_;
     BatchSpan world_span_{};

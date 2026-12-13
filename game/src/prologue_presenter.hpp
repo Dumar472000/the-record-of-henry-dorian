@@ -21,7 +21,9 @@ public:
 
     bool init(const assets::SpriteAtlas& atlas, std::string& out_error);
     void reset_visuals() noexcept;
-    void update_visuals(const gameplay::PrologueScene& scene, float dt_sec) noexcept;
+    void update_visuals(const gameplay::PrologueScene& scene,
+                        float dt_sec,
+                        float alpha = 1.0f) noexcept;
 
     void build_batch(const gameplay::PrologueScene& scene,
                      const assets::SpriteAtlas& atlas,

@@ -128,3 +128,48 @@ TEST_CASE("Zero-extent point collider still collides cleanly on exact tile bound
     const auto res = dorian::physics::move_with_elevation(grid, req);
     CHECK(res.blocked_x);
 }
+
+TEST_CASE("SolidObstacle blocks movement on matching tier, slides cleanly, and ignores other tiers") {
+    dorian::physics::ElevationGrid grid(8, 8, 16.0f, 12.0f);
+    const dorian::physics::SolidObstacle tree{{64.0f, 64.0f}, {10.0f, 6.0f}, 0U, 0U};
+    const dorian::physics::SolidObstacle upper_rock{{96.0f, 64.0f}, {10.0f, 6.0f}, 2U, 2U};
+    const dorian::physics::SolidObstacle obs[] = {tree, upper_rock};
+
+    // Walking directly into the tree trunk on tier 0 is blocked on X while sliding cleanly on Y
+    dorian::physics::ObliqueMoveRequest req{};
+    req.position = {48.0f, 64.0f, 0.0f};
+    req.half_extents = {5.0f, 4.0f};
+    req.delta_xy = {6.0f, 4.0f};
+    req.obstacles = obs;
+
+    const auto res = dorian::physics::move_with_elevation(grid, req);
+    CHECK(res.blocked_x);
+    CHECK_FALSE(res.blocked_y);
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        res.position.xy(), req.half_extents, res.elevation_tier, obs));
+
+    // Tier-2 rock does not block movement on tier 0
+    dorian::physics::ObliqueMoveRequest pass_req{};
+    pass_req.position = {82.0f, 64.0f, 0.0f};
+    pass_req.half_extents = {5.0f, 4.0f};
+    pass_req.delta_xy = {8.0f, 0.0f};
+    pass_req.obstacles = obs;
+    const auto passed = dorian::physics::move_with_elevation(grid, pass_req);
+    CHECK_FALSE(passed.blocked_x);
+    CHECK(passed.position.x == doctest::Approx(90.0f));
+}
+
+TEST_CASE("move_against_obstacles blocks flat-plane props with axis sliding and bounds clamping") {
+    const dorian::physics::SolidObstacle car{{100.0f, 100.0f}, {30.0f, 12.0f}, 0U, 0U};
+    const dorian::physics::SolidObstacle obs[] = {car};
+    const dorian::math::Aabb2 bounds{0.0f, 0.0f, 200.0f, 200.0f};
+
+    // Walking straight into car left bumper blocks X while sliding smoothly along Y
+    const auto res = dorian::physics::move_against_obstacles(
+        {64.0f, 100.0f}, {5.0f, 4.0f}, {6.0f, 4.0f}, bounds, obs);
+    CHECK(res.blocked_x);
+    CHECK_FALSE(res.blocked_y);
+    CHECK(res.position.x == doctest::Approx(64.0f));
+    CHECK(res.position.y == doctest::Approx(104.0f));
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(res.position, {5.0f, 4.0f}, 0U, obs));
+}

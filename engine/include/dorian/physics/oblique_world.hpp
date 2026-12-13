@@ -4,6 +4,7 @@
 #include "dorian/math/vec.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace dorian::physics {
@@ -57,12 +58,20 @@ private:
     std::vector<TileCell> cells_;
 };
 
+struct SolidObstacle {
+    math::Vec2 center{};
+    math::Vec2 half_extents{};
+    std::uint8_t min_tier{0};
+    std::uint8_t max_tier{6};
+};
+
 struct ObliqueMoveRequest {
     math::Vec3 position{};
     math::Vec2 half_extents{5.0f, 4.0f};
     math::Vec2 delta_xy{};
     bool climb_requested{false};
     bool has_stamina{true};
+    std::span<const SolidObstacle> obstacles{};
 };
 
 struct ObliqueMoveResult {
@@ -75,10 +84,29 @@ struct ObliqueMoveResult {
     std::uint8_t resting_flags{0};
 };
 
-/// Resolves top-down oblique movement with axis-separated sliding, +1 ledge clambering,
-/// and impassable >= +2 cliff blocking.
+struct FlatMoveResult {
+    math::Vec2 position{};
+    bool blocked_x{false};
+    bool blocked_y{false};
+};
+
+/// Returns true if an entity footprint at `center` on `tier` intersects any solid obstacle.
+[[nodiscard]] bool footprint_overlaps_obstacle(math::Vec2 center,
+                                               math::Vec2 half_extents,
+                                               std::uint8_t tier,
+                                               std::span<const SolidObstacle> obstacles) noexcept;
+
+/// Resolves top-down oblique movement with axis-separated sliding, gentle corner assist,
+/// solid obstacle blocking, +1 ledge clambering, and impassable >= +2 cliff blocking.
 [[nodiscard]] ObliqueMoveResult move_with_elevation(const ElevationGrid& grid,
                                                     const ObliqueMoveRequest& req) noexcept;
+
+/// Resolves grounded 2D movement inside world bounds against solid obstacles with corner sliding.
+[[nodiscard]] FlatMoveResult move_against_obstacles(math::Vec2 pos,
+                                                    math::Vec2 half_extents,
+                                                    math::Vec2 delta_xy,
+                                                    math::Aabb2 world_bounds,
+                                                    std::span<const SolidObstacle> obstacles) noexcept;
 
 /// Painter sort key for oblique rendering (larger Y renders in front; higher Z breaks ties).
 [[nodiscard]] constexpr float oblique_sort_key(math::Vec3 pos) noexcept {

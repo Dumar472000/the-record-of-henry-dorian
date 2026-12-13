@@ -23,8 +23,23 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
+
+double query_window_refresh_hz(SDL_Window* window) noexcept {
+    if (window == nullptr) {
+        return 60.0;
+    }
+    const SDL_DisplayID display_id = SDL_GetDisplayForWindow(window);
+    if (display_id != 0) {
+        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display_id);
+        if (mode != nullptr && mode->refresh_rate >= 24.0f && mode->refresh_rate <= 500.0f) {
+            return static_cast<double>(mode->refresh_rate);
+        }
+    }
+    return 60.0;
+}
 
 std::filesystem::path resolve_asset_root() {
     if (std::filesystem::exists("game/assets")) {
@@ -183,6 +198,9 @@ void advance_act1_to_crimson_rabbit(dorian::gameplay::Act1HollowScene& scene,
 
 struct CliOptions {
     bool smoke_test{false};
+    bool debug_gpu{false};
+    bool bench_vsync{false};
+    int bench_frames{0};
     std::string start_scene{"prologue_monet"};
     std::string capture_scene;
     std::string capture_out{"captures/prologue_road.png"};
@@ -199,6 +217,12 @@ CliOptions parse_cli(int argc, char* argv[]) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke-test") {
             opts.smoke_test = true;
+        } else if (arg == "--debug-gpu") {
+            opts.debug_gpu = true;
+        } else if (arg == "--bench-vsync") {
+            opts.bench_vsync = true;
+        } else if (arg == "--bench-frames" && i + 1 < argc) {
+            opts.bench_frames = std::clamp(std::atoi(argv[++i]), 1, 2000);
         } else if (arg == "--start-scene" && i + 1 < argc) {
             opts.start_scene = argv[++i];
         } else if (arg == "--capture-scene" && i + 1 < argc) {
@@ -246,6 +270,8 @@ int main(int argc, char* argv[]) {
     cfg.width = 960;
     cfg.height = 540;
     cfg.hidden = headless_mode;
+    cfg.debug_gpu = cli.debug_gpu;
+    cfg.vsync = (cli.bench_frames == 0) || cli.bench_vsync;
 
     std::string err;
     auto gpu = dorian::render::GpuContext::create(cfg, err);
@@ -357,16 +383,16 @@ int main(int argc, char* argv[]) {
     frame_params.paper_opacity = 0.14f;
     frame_params.crayon_jitter_scale = 1.0f;
 
-    auto update_active_presenter = [&](float dt) noexcept {
+    auto update_active_presenter = [&](float dt, float alpha = 1.0f) noexcept {
         switch (scene_mgr.active_scene()) {
             case dorian::gameplay::SceneId::PrologueMonetNight:
-                prologue_presenter.update_visuals(scene_mgr.prologue(), dt);
+                prologue_presenter.update_visuals(scene_mgr.prologue(), dt, alpha);
                 break;
             case dorian::gameplay::SceneId::Act1HollowRavens:
-                act1_presenter.update_visuals(scene_mgr.act1(), dt);
+                act1_presenter.update_visuals(scene_mgr.act1(), dt, alpha);
                 break;
             case dorian::gameplay::SceneId::Act2Day5Hint:
-                day5_presenter.update_visuals(scene_mgr.day5(), dt);
+                day5_presenter.update_visuals(scene_mgr.day5(), dt, alpha);
                 break;
         }
     };
@@ -424,6 +450,79 @@ int main(int argc, char* argv[]) {
         gpu.reset();
         SDL_Quit();
         return ok ? 0 : 1;
+    }
+
+    if (cli.bench_frames > 0) {
+        const auto bench_id =
+            parse_scene_id(cli.start_scene).value_or(dorian::gameplay::SceneId::Act2Day5Hint);
+        scene_mgr.jump_to_scene(bench_id);
+        if (!ensure_scene_gpu_assets(bench_id, err)) {
+            std::cerr << "[dorian] Bench texture swap error: " << err << '\n';
+            return 1;
+        }
+        constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
+        double sim_ms_sum = 0.0;
+        double batch_ms_sum = 0.0;
+        double gpu_ms_sum = 0.0;
+        std::vector<double> frame_times_ms;
+        frame_times_ms.reserve(static_cast<std::size_t>(cli.bench_frames));
+        std::size_t last_quads = 0U;
+
+        // Warmup 8 frames so swapchain/D3D12 PSO caches settle before measuring steady-state pacing
+        for (int w = 0; w < 8; ++w) {
+            input_state.advance_frame(dorian::input::action_bit(dorian::input::Action::MoveRight), dt);
+            (void)scene_mgr.fixed_update(input_state, dt);
+            update_active_presenter(dt);
+            sync_and_build_active(1.0f, false);
+            (void)renderer->render_to_swapchain(batch, frame_params);
+        }
+
+        const Uint64 t_total0 = SDL_GetTicksNS();
+        for (int f = 0; f < cli.bench_frames; ++f) {
+            const Uint64 t0 = SDL_GetTicksNS();
+            const dorian::input::ActionMask mask =
+                dorian::input::action_bit(dorian::input::Action::MoveRight);
+            input_state.advance_frame(mask, dt);
+            (void)scene_mgr.fixed_update(input_state, dt);
+            update_active_presenter(dt);
+            const Uint64 t1 = SDL_GetTicksNS();
+            sync_and_build_active(1.0f, false);
+            const Uint64 t2 = SDL_GetTicksNS();
+            (void)renderer->render_to_swapchain(batch, frame_params);
+            const Uint64 t3 = SDL_GetTicksNS();
+
+            sim_ms_sum += static_cast<double>(t1 - t0) * 1e-6;
+            batch_ms_sum += static_cast<double>(t2 - t1) * 1e-6;
+            gpu_ms_sum += static_cast<double>(t3 - t2) * 1e-6;
+            frame_times_ms.push_back(static_cast<double>(t3 - t0) * 1e-6);
+            last_quads = batch.vertices().size() / 4U;
+        }
+        const double total_ms = static_cast<double>(SDL_GetTicksNS() - t_total0) * 1e-6;
+        const double n = static_cast<double>(cli.bench_frames);
+        std::sort(frame_times_ms.begin(), frame_times_ms.end());
+        auto pct = [&](double p) -> double {
+            const std::size_t idx = std::min(
+                frame_times_ms.size() - 1U,
+                static_cast<std::size_t>(p * static_cast<double>(frame_times_ms.size() - 1U)));
+            return frame_times_ms[idx];
+        };
+        std::cout << "[bench] scene=" << dorian::gameplay::scene_id_name(bench_id)
+                  << " vsync=" << (cfg.vsync ? 1 : 0)
+                  << " hz=" << query_window_refresh_hz(gpu->window())
+                  << " frames=" << cli.bench_frames << " quads=" << last_quads
+                  << " avg_sim=" << (sim_ms_sum / n) << "ms"
+                  << " avg_batch=" << (batch_ms_sum / n) << "ms"
+                  << " avg_present=" << (gpu_ms_sum / n) << "ms"
+                  << " avg_total=" << (total_ms / n) << "ms ("
+                  << (1000.0 / std::max(0.001, total_ms / n)) << " FPS)"
+                  << " p50=" << pct(0.50) << "ms"
+                  << " p95=" << pct(0.95) << "ms"
+                  << " p99=" << pct(0.99) << "ms"
+                  << " max=" << frame_times_ms.back() << "ms\n";
+        renderer.reset();
+        gpu.reset();
+        SDL_Quit();
+        return 0;
     }
 
     if (!cli.capture_scene.empty()) {
@@ -580,6 +679,7 @@ int main(int argc, char* argv[]) {
                  "Tab journal | F1 live tuner | F5 reload HLSL | F12 PNG\n";
 
     dorian::core::FixedTimestep timestep{};
+    double refresh_dt = 1.0 / query_window_refresh_hz(gpu->window());
     Uint64 last_ns = SDL_GetTicksNS();
     bool running = true;
     float master_volume = 0.65f;
@@ -594,6 +694,8 @@ int main(int argc, char* argv[]) {
             tuner.process_event(ev);
             if (ev.type == SDL_EVENT_QUIT) {
                 running = false;
+            } else if (ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
+                refresh_dt = 1.0 / query_window_refresh_hz(gpu->window());
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 switch (ev.key.key) {
                     case SDLK_ESCAPE:
@@ -684,8 +786,18 @@ int main(int argc, char* argv[]) {
         }
 
         const Uint64 now_ns = SDL_GetTicksNS();
-        const double frame_dt = static_cast<double>(now_ns - last_ns) * 1e-9;
+        double frame_dt = static_cast<double>(now_ns - last_ns) * 1e-9;
         last_ns = now_ns;
+
+        // Snap Windows DWM VBlank wakeup jitter (+-22%) to exact monitor refresh period
+        // so FixedTimestep alpha and camera render_dt advance at a rock-solid constant stride.
+        if (cfg.vsync && refresh_dt > 0.0) {
+            if (std::fabs(frame_dt - refresh_dt) <= refresh_dt * 0.22) {
+                frame_dt = refresh_dt;
+            } else if (std::fabs(frame_dt - refresh_dt * 2.0) <= refresh_dt * 0.22) {
+                frame_dt = refresh_dt * 2.0;
+            }
+        }
 
         const auto ticks = timestep.advance(frame_dt);
         const dorian::input::ActionMask action_mask =
@@ -701,9 +813,13 @@ int main(int argc, char* argv[]) {
                     std::cerr << "[dorian] Scene transition texture error: " << swap_err << '\n';
                 }
             }
-            update_active_presenter(dt);
             audio.trigger_cues(cues);
         }
+
+        // Update camera & cosmetic weather at native display refresh rate (silky 60-240+ FPS!)
+        const float alpha = static_cast<float>(timestep.interpolation_alpha());
+        const float render_dt = std::clamp(static_cast<float>(frame_dt), 0.0f, 0.05f);
+        update_active_presenter(render_dt, alpha);
 
         // Update continuous procedural audio parameters per active scene
         dorian::audio::AmbientAudioParams amb{};
@@ -731,7 +847,6 @@ int main(int argc, char* argv[]) {
         }
         audio.set_ambient(amb);
 
-        const float alpha = static_cast<float>(timestep.interpolation_alpha());
         sync_and_build_active(alpha, palette_manual_override);
 
         dorian::render::DebugOverlayFn overlay_fn;

@@ -22,7 +22,9 @@ public:
 
     bool init(const assets::SpriteAtlas& atlas, std::string& out_error);
     void reset_visuals() noexcept;
-    void update_visuals(const gameplay::Day5Slice& slice, float dt_sec) noexcept;
+    void update_visuals(const gameplay::Day5Slice& slice,
+                        float dt_sec,
+                        float alpha = 1.0f) noexcept;
 
     void build_batch(const gameplay::Day5Slice& slice,
                      const assets::SpriteAtlas& atlas,
@@ -98,12 +100,32 @@ private:
         assets::SpriteId dust_mote{assets::kInvalidSprite};
     };
 
+    struct TerrainCellVisual {
+        float z{0.0f};
+        assets::SpriteId top_id{assets::kInvalidSprite};
+        assets::SpriteId north_edge_id{assets::kInvalidSprite};
+        assets::SpriteId east_edge_id{assets::kInvalidSprite};
+        assets::SpriteId cliff_ids[2]{assets::kInvalidSprite, assets::kInvalidSprite};
+        std::uint8_t flank_rows{0U};
+        std::uint8_t cliff_rows{0U};
+        bool playable{false};
+        bool extra_stair_drop{false};
+    };
+
+    static constexpr std::size_t kTerrainCellCount =
+        static_cast<std::size_t>(gameplay::Day5Slice::kGridCols) *
+        static_cast<std::size_t>(gameplay::Day5Slice::kGridRows);
+
+    void ensure_terrain_cache(const gameplay::Day5Slice& slice) const noexcept;
     math::Vec2 compute_camera(const gameplay::Day5Slice& slice, float alpha) const noexcept;
     void respawn_ember(Ember& e, math::Vec3 fire_pos) noexcept;
 
     SpriteIds ids_{};
+    mutable std::array<TerrainCellVisual, kTerrainCellCount> terrain_cache_{};
+    mutable bool terrain_cached_{false};
     core::SeededRng rng_{0xD5F0572026ULL};
     math::Vec2 camera_pos_{};
+    math::Vec2 lookout_offset_{0.0f, -12.0f};
     bool camera_initialized_{false};
 
     std::array<Snowflake, kSnowCount> snow_{};

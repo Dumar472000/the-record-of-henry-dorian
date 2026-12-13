@@ -225,3 +225,46 @@ TEST_CASE("SceneManager transitions Prologue -> Act I -> Act II while preserving
     CHECK(mgr.day5().narrative().has_journal_entry("act1_ravens"));
     CHECK(mgr.day5().narrative().has_journal_entry("day5_morning"));
 }
+
+TEST_CASE("Prologue and Act I obstacles are 100% solid and non-clippable") {
+    const dorian::math::Vec2 henry_half{5.0f, 4.0f};
+    InputState input;
+
+    // 1. Prologue: sedan + 5 guardrails + 8 bushes (+ dynamic trunk tools)
+    dorian::gameplay::PrologueScene prologue;
+    REQUIRE(prologue.active_obstacles().size() >= 14U);
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        prologue.henry_pos().xy(), henry_half, 0U, prologue.active_obstacles()));
+
+    // Try pushing straight north into the sedan body -> must stay outside sedan collider
+    for (int i = 0; i < 90; ++i) {
+        input.advance_frame(action_bit(Action::MoveUp) | action_bit(Action::MoveLeft), kDt);
+        (void)prologue.fixed_update(input, kDt);
+        REQUIRE_FALSE(dorian::physics::footprint_overlaps_obstacle(
+            prologue.henry_pos().xy(), henry_half, 0U, prologue.active_obstacles()));
+    }
+
+    // Try walking straight north into a roadside guardrail -> never clips
+    walk_to_xy(prologue, input, prologue.guardrails()[0].xy(), 400);
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        prologue.henry_pos().xy(), henry_half, 0U, prologue.active_obstacles()));
+
+    // 2. Act I: fallen spruce + firepit + rabbit burrow + 12 crags + wraps + grounded ravens
+    dorian::gameplay::Act1HollowScene hollow;
+    REQUIRE(hollow.active_obstacles().size() >= 16U);
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        hollow.henry_pos().xy(), henry_half, 0U, hollow.active_obstacles()));
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        hollow.shelter_spawn_pos().xy(), henry_half, 0U, hollow.active_obstacles()));
+
+    // Try walking straight into the fallen spruce and cold firepit -> never clips
+    walk_to_xy(hollow, input, hollow.shelter_pos().xy(), 300);
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        hollow.henry_pos().xy(), henry_half, 0U, hollow.active_obstacles()));
+    CHECK((hollow.henry_pos().xy() - hollow.shelter_pos().xy()).length() >= 8.0f);
+
+    walk_to_xy(hollow, input, hollow.firepit_pos().xy(), 300);
+    CHECK_FALSE(dorian::physics::footprint_overlaps_obstacle(
+        hollow.henry_pos().xy(), henry_half, 0U, hollow.active_obstacles()));
+    CHECK((hollow.henry_pos().xy() - hollow.firepit_pos().xy()).length() >= 7.0f);
+}

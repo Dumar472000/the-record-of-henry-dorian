@@ -1,6 +1,5 @@
-// Pass 3: Emotional Palette LUT & Warmth Grading
-// Smoothly grades shadows/midtones/highlights across Act moods and boosts warm pastel
-// saturation around campfires and Dhurwin. Strictly forbids pure #000000 and #FFFFFF.
+// Pass 3: Emotional Palette LUT & Warmth Grading (preserves premultiplied alpha over decoupled sky)
+// Strictly forbids pure #000000 and #FFFFFF.
 
 Texture2D    uSceneTex  : register(t0, space2);
 SamplerState uSceneSamp : register(s0, space2);
@@ -18,7 +17,12 @@ struct PSIn {
 };
 
 float4 main(PSIn input) : SV_Target0 {
-    float3 col = uSceneTex.Sample(uSceneSamp, input.uv).rgb;
+    float4 scene = uSceneTex.Sample(uSceneSamp, input.uv);
+    if (scene.a < 0.001) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    float3 col = scene.rgb / scene.a;
     float lum = dot(col, float3(0.299, 0.587, 0.114));
 
     // Three-zone pigment tint weights (shadow / midtone / highlight)
@@ -45,5 +49,5 @@ float4 main(PSIn input) : SV_Target0 {
     float3 paper_ceil    = float3(247.0, 232.0, 206.0) / 255.0; // Warm Cold-Press Cream cap
     graded = clamp(graded, wet_ink_floor * 0.85, paper_ceil);
 
-    return float4(graded, 1.0);
+    return float4(graded * scene.a, scene.a);
 }

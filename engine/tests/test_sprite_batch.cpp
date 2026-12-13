@@ -149,3 +149,30 @@ TEST_CASE("compute_integer_viewport guarantees crisp integer scaling centered in
     CHECK(vp1080.width == 1920);
     CHECK(vp1080.height == 1080);
 }
+
+TEST_CASE("SpriteBatchQueue push_ui_rect emits integer-snapped UI quads with zero reallocation") {
+    dorian::render::SpriteBatchQueue batch;
+    batch.reserve(32);
+
+    const auto cap_v = batch.vertices().capacity();
+    const auto cap_i = batch.indices().capacity();
+
+    batch.push_ui_rect(12.3f, 24.7f, 40.0f, 10.0f, {0.9f, 0.8f, 0.7f, 1.0f});
+    batch.push_ui_rect(100.0f, 200.0f, 6.0f, 1.0f, {0.2f, 0.3f, 0.4f, 0.8f});
+    batch.build({55.5f, 33.2f}, {1.0f, 1.0f});
+
+    CHECK(batch.vertices().capacity() == cap_v);
+    CHECK(batch.indices().capacity() == cap_i);
+    CHECK(batch.world_span().index_count == 0U);
+    REQUIRE(batch.ui_span().index_count == 12U);
+    CHECK(batch.ui_span().first_index == 0U);
+
+    // UI rects stay unshifted in 480x270 screen space regardless of camera or overscan offset
+    const auto& v0 = batch.vertices()[0];
+    const auto& v2 = batch.vertices()[2];
+    CHECK(v0.x == doctest::Approx(12.0f));
+    CHECK(v0.y == doctest::Approx(25.0f));
+    CHECK(v2.x == doctest::Approx(52.0f));
+    CHECK(v2.y == doctest::Approx(35.0f));
+    CHECK(v0.effect_tag == doctest::Approx(dorian::render::kEffectSolidTint));
+}

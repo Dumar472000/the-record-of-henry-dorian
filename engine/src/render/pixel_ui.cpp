@@ -77,16 +77,7 @@ void push_rect(SpriteBatchQueue& batch,
                float w,
                float h,
                ColorRGBA color) noexcept {
-    SpriteDrawCommand cmd{};
-    cmd.world_pos = {x, y, 0.0f};
-    cmd.anchor_x = 0.0f;
-    cmd.anchor_y = 0.0f;
-    cmd.custom_width = w;
-    cmd.custom_height = h;
-    cmd.tint = color;
-    cmd.layer = RenderLayer::Ui;
-    cmd.effect_tag = kEffectSolidTint;
-    batch.push(cmd);
+    batch.push_ui_rect(x, y, w, h, color);
 }
 
 void push_text(SpriteBatchQueue& batch,
