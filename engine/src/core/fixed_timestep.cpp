@@ -1,15 +1,17 @@
 #include "dorian/core/fixed_timestep.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace dorian::core {
 
 FixedTimestep::FixedTimestep(double fixed_dt, double max_frame_dt) noexcept
-    : fixed_dt_(fixed_dt > 0.0 ? fixed_dt : kDefaultFixedDt),
-      max_frame_dt_(max_frame_dt > 0.0 ? max_frame_dt : kMaxFrameDt) {}
+    : fixed_dt_((std::isfinite(fixed_dt) && fixed_dt > 0.0) ? fixed_dt : kDefaultFixedDt),
+      max_frame_dt_((std::isfinite(max_frame_dt) && max_frame_dt > 0.0) ? max_frame_dt
+                                                                        : kMaxFrameDt) {}
 
 std::uint32_t FixedTimestep::advance(double raw_frame_dt) noexcept {
-    if (raw_frame_dt <= 0.0) {
+    if (!std::isfinite(raw_frame_dt) || raw_frame_dt <= 0.0) {
         return 0;
     }
 

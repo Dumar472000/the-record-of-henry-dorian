@@ -33,11 +33,15 @@ bool read_bounded_string(const nlohmann::json& obj, const char* key, std::string
 } // namespace
 
 void NarrativeState::set_flag(std::string_view key, bool value) {
-    flags_[std::string(key)] = value;
+    if (auto it = flags_.find(key); it != flags_.end()) {
+        it->second = value;
+    } else {
+        flags_.emplace(std::string(key), value);
+    }
 }
 
 bool NarrativeState::get_flag(std::string_view key) const noexcept {
-    const auto it = flags_.find(std::string(key));
+    const auto it = flags_.find(key);
     return it != flags_.end() && it->second;
 }
 
@@ -68,7 +72,7 @@ bool NarrativeState::load_dialogue_json(std::string_view json_text, std::string&
         return false;
     }
 
-    std::unordered_map<std::string, DialogueNode> loaded;
+    std::unordered_map<std::string, DialogueNode, TransparentStringHash, std::equal_to<>> loaded;
     loaded.reserve(raw_nodes.size());
 
     for (const auto& item : raw_nodes) {
@@ -81,6 +85,10 @@ bool NarrativeState::load_dialogue_json(std::string_view json_text, std::string&
             if (out_error.empty()) {
                 out_error = "Dialogue node id cannot be empty";
             }
+            return false;
+        }
+        if (loaded.contains(node.id)) {
+            out_error = "Duplicate dialogue node id: " + node.id;
             return false;
         }
         if (!read_bounded_string(item, "speaker", node.speaker, true, out_error) ||
@@ -113,20 +121,32 @@ bool NarrativeState::load_dialogue_json(std::string_view json_text, std::string&
                 node.choices.push_back(std::move(choice));
             }
         }
-        loaded.insert_or_assign(node.id, std::move(node));
+        loaded.emplace(node.id, std::move(node));
+    }
+
+    // Referential integrity check: every non-empty next_node_id must exist in loaded graph
+    for (const auto& [id, node] : loaded) {
+        for (const auto& choice : node.choices) {
+            if (!choice.next_node_id.empty() && !loaded.contains(choice.next_node_id)) {
+                out_error = "Dangling next_node_id '" + choice.next_node_id + "' in node '" + id +
+                            "'";
+                return false;
+            }
+        }
     }
 
     nodes_ = std::move(loaded);
     active_node_id_.clear();
+    last_journal_unlock_.clear();
     return true;
 }
 
 bool NarrativeState::start_dialogue(std::string_view node_id) {
-    const std::string key(node_id);
-    if (!nodes_.contains(key)) {
+    if (!nodes_.contains(node_id)) {
         return false;
     }
-    active_node_id_ = key;
+    active_node_id_.assign(node_id);
+    last_journal_unlock_.clear();
     return true;
 }
 
@@ -161,6 +181,8 @@ bool NarrativeState::choose(std::size_t visible_choice_index) {
     if (!choice.set_flag.empty()) {
         set_flag(choice.set_flag, true);
     }
+    last_journal_unlock_ = choice.journal_entry_id;
+
     if (choice.next_node_id.empty()) {
         active_node_id_.clear();
         return true;

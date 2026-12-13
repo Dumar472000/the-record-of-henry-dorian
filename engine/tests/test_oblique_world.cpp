@@ -91,3 +91,40 @@ TEST_CASE("SpatialHash2D returns only entities within requested radius") {
     REQUIRE(hits.size() == 1);
     CHECK(hits[0] == near_fire);
 }
+
+TEST_CASE("Diagonal movement cannot climb a sheer +2 cliff after stepping down on X") {
+    // Layout:
+    // (0,0)=tier 2  (1,0)=tier 0
+    // (0,1)=tier 2  (1,1)=tier 2  <-- sheer +2 cliff south of (1,0)
+    dorian::physics::ElevationGrid grid(3, 3, 16.0f, 12.0f);
+    grid.set_tile(0, 0, 2U);
+    grid.set_tile(1, 0, 0U);
+    grid.set_tile(0, 1, 2U);
+    grid.set_tile(1, 1, 2U);
+
+    dorian::physics::ObliqueMoveRequest req{};
+    req.position = {10.0f, 10.0f, 24.0f}; // Center in (0,0) tier 2
+    req.half_extents = {3.0f, 3.0f};
+    req.delta_xy = {12.0f, 12.0f}; // X drops to (1,0) tier 0; Y must NOT teleport up to (1,1) tier 2!
+    req.climb_requested = true;
+    req.has_stamina = true;
+
+    const auto res = dorian::physics::move_with_elevation(grid, req);
+    CHECK_FALSE(res.blocked_x);
+    CHECK(res.blocked_y);
+    CHECK(res.elevation_tier == 0U);
+    CHECK(res.descended);
+}
+
+TEST_CASE("Zero-extent point collider still collides cleanly on exact tile boundaries") {
+    dorian::physics::ElevationGrid grid(3, 3, 16.0f, 12.0f);
+    grid.set_tile(1, 1, 0U, static_cast<std::uint8_t>(dorian::physics::TileFlag::Blocked));
+
+    dorian::physics::ObliqueMoveRequest req{};
+    req.position = {8.0f, 16.0f, 0.0f};
+    req.half_extents = {0.0f, 0.0f};
+    req.delta_xy = {8.0f, 0.0f}; // Lands exactly at (16.0, 16.0) on blocked tile (1,1)
+
+    const auto res = dorian::physics::move_with_elevation(grid, req);
+    CHECK(res.blocked_x);
+}

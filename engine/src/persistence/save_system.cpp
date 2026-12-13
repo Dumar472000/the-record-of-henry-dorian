@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <limits>
+#include <unordered_set>
 
 namespace dorian::persistence {
 
@@ -15,9 +17,25 @@ bool is_valid_stat(float value) noexcept {
     return std::isfinite(value) && value >= 0.0f && value <= 100.0f;
 }
 
-bool is_valid_act(int raw_act) noexcept {
-    return raw_act >= static_cast<int>(narrative::StoryAct::Prologue) &&
-           raw_act <= static_cast<int>(narrative::StoryAct::ActV_TheRecord);
+bool is_valid_act(std::int64_t raw_act) noexcept {
+    return raw_act >= static_cast<std::int64_t>(narrative::StoryAct::Prologue) &&
+           raw_act <= static_cast<std::int64_t>(narrative::StoryAct::ActV_TheRecord);
+}
+
+bool read_exact_i64(const nlohmann::json& val, std::int64_t& out) noexcept {
+    if (val.is_number_unsigned()) {
+        const auto u = val.get<std::uint64_t>();
+        if (u > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            return false;
+        }
+        out = static_cast<std::int64_t>(u);
+        return true;
+    }
+    if (val.is_number_integer()) {
+        out = val.get<std::int64_t>();
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -70,13 +88,15 @@ std::optional<SaveSnapshot> deserialize_save(std::string_view json_text, std::st
         return std::nullopt;
     }
 
-    if (!j.contains("schema_version") || !j["schema_version"].is_number_integer() ||
-        j["schema_version"].get<int>() != kCurrentSaveSchemaVersion) {
+    std::int64_t parsed_schema = -1;
+    if (!j.contains("schema_version") || !read_exact_i64(j["schema_version"], parsed_schema) ||
+        parsed_schema != static_cast<std::int64_t>(kCurrentSaveSchemaVersion)) {
         out_error = "Unsupported or missing save schema_version";
         return std::nullopt;
     }
 
-    if (!j.contains("act") || !j["act"].is_number_integer() || !is_valid_act(j["act"].get<int>())) {
+    std::int64_t parsed_act = -1;
+    if (!j.contains("act") || !read_exact_i64(j["act"], parsed_act) || !is_valid_act(parsed_act)) {
         out_error = "Invalid StoryAct in save snapshot";
         return std::nullopt;
     }
@@ -88,7 +108,7 @@ std::optional<SaveSnapshot> deserialize_save(std::string_view json_text, std::st
 
     SaveSnapshot snap{};
     snap.schema_version = kCurrentSaveSchemaVersion;
-    snap.act = static_cast<narrative::StoryAct>(j["act"].get<int>());
+    snap.act = static_cast<narrative::StoryAct>(parsed_act);
 
     for (std::size_t i = 0; i < 3; ++i) {
         if (!j["player_pos"][i].is_number()) {
@@ -150,18 +170,22 @@ std::optional<SaveSnapshot> deserialize_save(std::string_view json_text, std::st
         out_error = "Invalid or oversized journal array";
         return std::nullopt;
     }
+    std::unordered_set<std::string> seen_journal_ids;
+    seen_journal_ids.reserve(j["journal"].size());
     for (const auto& item : j["journal"]) {
+        std::int64_t entry_act = -1;
         if (!item.is_object() || !item.contains("id") || !item["id"].is_string() ||
-            !item.contains("act") || !item["act"].is_number_integer() ||
-            !is_valid_act(item["act"].get<int>()) || !item.contains("title") ||
-            !item["title"].is_string() || !item.contains("body") || !item["body"].is_string() ||
-            !item.contains("is_foreshadowing_clue") || !item["is_foreshadowing_clue"].is_boolean()) {
+            !item.contains("act") || !read_exact_i64(item["act"], entry_act) ||
+            !is_valid_act(entry_act) || !item.contains("title") || !item["title"].is_string() ||
+            !item.contains("body") || !item["body"].is_string() ||
+            !item.contains("is_foreshadowing_clue") ||
+            !item["is_foreshadowing_clue"].is_boolean()) {
             out_error = "Malformed journal entry in save snapshot";
             return std::nullopt;
         }
         narrative::JournalEntry entry{
             item["id"].get<std::string>(),
-            static_cast<narrative::StoryAct>(item["act"].get<int>()),
+            static_cast<narrative::StoryAct>(entry_act),
             item["title"].get<std::string>(),
             item["body"].get<std::string>(),
             item["is_foreshadowing_clue"].get<bool>(),
@@ -169,6 +193,10 @@ std::optional<SaveSnapshot> deserialize_save(std::string_view json_text, std::st
         if (entry.id.empty() || entry.id.size() > kMaxTextLen || entry.title.size() > kMaxTextLen ||
             entry.body.size() > kMaxTextLen) {
             out_error = "Journal entry string exceeds bounds";
+            return std::nullopt;
+        }
+        if (!seen_journal_ids.insert(entry.id).second) {
+            out_error = "Duplicate journal entry id in save snapshot";
             return std::nullopt;
         }
         snap.journal.push_back(std::move(entry));
@@ -205,7 +233,12 @@ std::optional<InputReplayLog> InputReplayLog::from_json(std::string_view json_te
             out_error = "Invalid action mask in replay log";
             return std::nullopt;
         }
-        log.frames.push_back(f.get<input::ActionMask>());
+        const auto raw_mask = f.get<std::uint64_t>();
+        if (raw_mask > static_cast<std::uint64_t>(std::numeric_limits<input::ActionMask>::max())) {
+            out_error = "Action mask overflows uint32_t in replay log";
+            return std::nullopt;
+        }
+        log.frames.push_back(static_cast<input::ActionMask>(raw_mask));
     }
     return log;
 }

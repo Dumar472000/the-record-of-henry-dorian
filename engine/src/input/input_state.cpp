@@ -1,16 +1,19 @@
 #include "dorian/input/input_state.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace dorian::input {
 
 InputState::InputState(float buffer_window_sec) noexcept
-    : buffer_window_sec_(buffer_window_sec > 0.0f ? buffer_window_sec : kDefaultBufferSec) {}
+    : buffer_window_sec_((std::isfinite(buffer_window_sec) && buffer_window_sec > 0.0f)
+                             ? buffer_window_sec
+                             : kDefaultBufferSec) {}
 
 void InputState::advance_frame(ActionMask next_mask, float dt_sec) noexcept {
     prev_mask_ = current_mask_;
     current_mask_ = next_mask;
-    const float clamped_dt = dt_sec > 0.0f ? dt_sec : 0.0f;
+    const float clamped_dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? dt_sec : 0.0f;
 
     for (std::size_t i = 0; i < kActionCount; ++i) {
         const auto action = static_cast<Action>(i);

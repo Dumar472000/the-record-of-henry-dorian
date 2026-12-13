@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <tuple>
 #include <typeindex>
 #include <unordered_map>
 #include <utility>
@@ -108,7 +109,7 @@ public:
         return EntityId{index, generations_[index]};
     }
 
-    void destroy(EntityId entity) noexcept {
+    void destroy(EntityId entity) {
         if (!alive(entity)) {
             return;
         }
@@ -116,7 +117,10 @@ public:
             pool->remove_by_index(entity.index);
         }
         alive_flags_[entity.index] = false;
-        ++generations_[entity.index];
+        // Never wrap generation back to 0 (reserved for kInvalidEntity)
+        if (++generations_[entity.index] == 0U) {
+            generations_[entity.index] = 1U;
+        }
         free_indices_.push_back(entity.index);
         --alive_count_;
     }
@@ -169,6 +173,13 @@ public:
     }
 
     template <typename T>
+    [[nodiscard]] const T& get(EntityId entity) const {
+        const T* ptr = try_get<T>(entity);
+        assert(ptr != nullptr && "Entity does not have requested component");
+        return *ptr;
+    }
+
+    template <typename T>
     void remove(EntityId entity) noexcept {
         if (!alive(entity)) {
             return;
@@ -179,18 +190,25 @@ public:
     }
 
     /// Iterates every alive entity carrying First and all Rest components.
+    /// Resolves all component pool pointers once up front (zero hash lookups inside the loop).
     template <typename First, typename... Rest, typename Fn>
     void each(Fn&& fn) {
         auto* primary = find_pool<First>();
         if (primary == nullptr) {
             return;
         }
+        const std::tuple<ComponentPool<Rest>*...> rest_pools{find_pool<Rest>()...};
+        if (((std::get<ComponentPool<Rest>*>(rest_pools) == nullptr) || ...)) {
+            return;
+        }
+
         const auto& entities = primary->entities();
         auto& values = primary->data();
         for (std::size_t i = 0; i < entities.size(); ++i) {
             const EntityId id = entities[i];
-            if ((has<Rest>(id) && ...)) {
-                fn(id, values[i], get<Rest>(id)...);
+            if ((std::get<ComponentPool<Rest>*>(rest_pools)->has(id.index) && ...)) {
+                fn(id, values[i],
+                   *std::get<ComponentPool<Rest>*>(rest_pools)->try_get(id.index)...);
             }
         }
     }
@@ -226,8 +244,8 @@ private:
     std::vector<bool> alive_flags_;
     std::vector<std::uint32_t> free_indices_;
     std::size_t alive_count_{0};
-    // shortcut: type_index map lookup happens once per each()/pool_for(), not per entity;
-    // upgrade to dense compile-time TypeId array if profiler shows component lookup overhead.
+    // shortcut: type_index map lookup happens once per each()/pool_for(), never per entity;
+    // upgrade to dense compile-time TypeId array if profiler shows pool lookup overhead.
     std::unordered_map<std::type_index, std::unique_ptr<IComponentPool>> pools_;
 };
 

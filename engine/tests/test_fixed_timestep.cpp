@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
+
 TEST_CASE("FixedTimestep executes exact 60Hz ticks and retains remainder alpha") {
     dorian::core::FixedTimestep step(1.0 / 60.0);
 
@@ -24,11 +26,13 @@ TEST_CASE("FixedTimestep clamps lag spikes to prevent spiral of death") {
     CHECK(step.total_ticks() == 15);
 }
 
-TEST_CASE("FixedTimestep ignores zero or negative frame deltas safely") {
+TEST_CASE("FixedTimestep ignores zero, negative, and NaN/Inf frame deltas safely") {
     dorian::core::FixedTimestep step(1.0 / 60.0);
 
     CHECK(step.advance(0.0) == 0);
     CHECK(step.advance(-0.1) == 0);
+    CHECK(step.advance(std::numeric_limits<double>::quiet_NaN()) == 0);
+    CHECK(step.advance(std::numeric_limits<double>::infinity()) == 0);
     CHECK(step.total_ticks() == 0);
     CHECK(step.interpolation_alpha() == doctest::Approx(0.0));
 }
