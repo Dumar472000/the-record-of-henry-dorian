@@ -109,13 +109,29 @@ TEST_CASE("SaveSystem round-trips snapshots and rejects unsafe slots, bad schema
     REQUIRE(decoded->journal.size() == 1);
     CHECK(decoded->journal[0].is_foreshadowing_clue);
 
-    // Reject corrupted version or out-of-range survival values
+    // Reject corrupted version, integer-truncation overflow, or out-of-range survival values
     CHECK_FALSE(deserialize_save(R"({"schema_version": 99})", err).has_value());
+    CHECK_FALSE(
+        deserialize_save(R"({"schema_version":4294967297,"act":1,"player_pos":[0,0,0],"warmth":50,"stamina":50,"hunger":50,"dread":0,"rng_state":1,"rng_inc":1,"flags":{},"journal":[]})",
+                         err)
+            .has_value());
     CHECK_FALSE(
         deserialize_save(R"({"schema_version":1,"act":1,"player_pos":[0,0,0],"warmth":500,"stamina":50,"hunger":50,"dread":0,"rng_state":1,"rng_inc":1,"flags":{},"journal":[]})",
                          err)
             .has_value());
     CHECK_FALSE(deserialize_save("{not valid json", err).has_value());
+
+    // Reject dialogue JSON with dangling next_node_id or duplicate node IDs
+    dorian::narrative::NarrativeState bad_dialogue;
+    CHECK_FALSE(bad_dialogue.load_dialogue_json(
+        R"({"nodes":[{"id":"a","speaker":"Henry","line":"Hi","choices":[{"text":"Go","next_node_id":"missing_node"}]}]})",
+        err));
+    CHECK_FALSE(bad_dialogue.load_dialogue_json(
+        R"({"nodes":[{"id":"dup","speaker":"Henry","line":"One"},{"id":"dup","speaker":"Henry","line":"Two"}]})",
+        err));
+
+    // Reject replay action masks exceeding uint32_t range (prevent silent truncation)
+    CHECK_FALSE(InputReplayLog::from_json(R"({"seed":1,"frames":[4294967297]})", err).has_value());
 }
 
 TEST_CASE("InputReplayLog reproduces identical oblique movement and RNG outcomes across two headless runs") {

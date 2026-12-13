@@ -1,6 +1,6 @@
 #include "dorian/core/rng.hpp"
 
-#include <algorithm>
+#include <limits>
 
 namespace dorian::core {
 
@@ -45,8 +45,23 @@ int SeededRng::range_int(int min_inclusive, int max_inclusive) noexcept {
         static_cast<std::uint64_t>(static_cast<std::int64_t>(max_inclusive) -
                                    static_cast<std::int64_t>(min_inclusive)) +
         1ULL;
+
+    // Full 32-bit span has zero modulo bias directly
+    if (span > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
+        return static_cast<int>(static_cast<std::int64_t>(min_inclusive) +
+                                static_cast<std::int64_t>(next_u32()));
+    }
+
+    // Standard PCG32 unbiased rejection sampling
+    const auto bound = static_cast<std::uint32_t>(span);
+    const std::uint32_t threshold = (0U - bound) % bound;
+    std::uint32_t r = 0;
+    do {
+        r = next_u32();
+    } while (r < threshold);
+
     return static_cast<int>(static_cast<std::int64_t>(min_inclusive) +
-                            static_cast<std::int64_t>(next_u32() % span));
+                            static_cast<std::int64_t>(r % bound));
 }
 
 float SeededRng::range_float(float min_val, float max_val) noexcept {

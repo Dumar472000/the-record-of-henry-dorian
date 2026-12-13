@@ -9,7 +9,9 @@
 
 namespace dorian::core {
 
-/// Deterministic FIFO event queue per event type; preserves allocated vector capacity across ticks.
+/// Deterministic FIFO event queue per event type.
+/// Double-buffered drain guarantees re-entrant publish() during drain() never invalidates
+/// iterators or loses newly queued events, while preserving vector capacity across ticks.
 class EventBus {
 public:
     template <typename EventT>
@@ -20,13 +22,19 @@ public:
     template <typename EventT, typename Fn>
     void drain(Fn&& handler) {
         auto* q = find_queue<EventT>();
-        if (q == nullptr) {
+        if (q == nullptr || q->events.empty()) {
             return;
         }
-        for (const auto& ev : q->events) {
+        auto batch = std::move(q->drain_buffer);
+        batch.clear();
+        std::swap(q->events, batch);
+        for (const auto& ev : batch) {
             handler(ev);
         }
-        q->events.clear();
+        batch.clear();
+        if (batch.capacity() > q->drain_buffer.capacity()) {
+            q->drain_buffer = std::move(batch);
+        }
     }
 
     template <typename EventT>
@@ -50,7 +58,11 @@ private:
     template <typename EventT>
     struct Queue final : IQueue {
         std::vector<EventT> events;
-        void clear() noexcept override { events.clear(); }
+        std::vector<EventT> drain_buffer;
+        void clear() noexcept override {
+            events.clear();
+            drain_buffer.clear();
+        }
     };
 
     template <typename EventT>

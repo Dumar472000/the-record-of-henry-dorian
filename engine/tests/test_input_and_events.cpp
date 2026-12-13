@@ -58,3 +58,31 @@ TEST_CASE("EventBus delivers typed events in FIFO order and clears on drain") {
     CHECK(seen[1] == 4);
     CHECK(bus.pending_count<DhurwinCalledEvent>() == 0);
 }
+
+TEST_CASE("EventBus safely preserves re-entrant events published during drain without iterator invalidation") {
+    dorian::core::EventBus bus;
+    bus.publish(DhurwinCalledEvent{1});
+
+    std::vector<int> first_pass;
+    bus.drain<DhurwinCalledEvent>([&](const DhurwinCalledEvent& ev) {
+        first_pass.push_back(ev.act_index);
+        if (ev.act_index == 1) {
+            // Publish multiple follow-up events to force potential reallocation
+            for (int k = 10; k < 20; ++k) {
+                bus.publish(DhurwinCalledEvent{k});
+            }
+        }
+    });
+
+    REQUIRE(first_pass.size() == 1);
+    CHECK(first_pass[0] == 1);
+    CHECK(bus.pending_count<DhurwinCalledEvent>() == 10);
+
+    std::vector<int> second_pass;
+    bus.drain<DhurwinCalledEvent>([&](const DhurwinCalledEvent& ev) {
+        second_pass.push_back(ev.act_index);
+    });
+    REQUIRE(second_pass.size() == 10);
+    CHECK(second_pass.front() == 10);
+    CHECK(second_pass.back() == 19);
+}

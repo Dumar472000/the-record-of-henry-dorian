@@ -2,22 +2,35 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace dorian::physics {
 
 namespace {
 
+constexpr int kMaxGridDimension = 2048;
+
 int world_to_tile(float coord, float tile_size) noexcept {
+    if (!std::isfinite(coord)) {
+        return std::numeric_limits<int>::min();
+    }
     return static_cast<int>(std::floor(coord / tile_size));
 }
 
 bool footprint_can_occupy(const ElevationGrid& grid, math::Vec2 center, math::Vec2 half_extents,
                           std::uint8_t current_tier, bool can_climb_one) noexcept {
-    const math::Aabb2 box = math::Aabb2::from_center(center, half_extents);
+    if (!std::isfinite(center.x) || !std::isfinite(center.y)) {
+        return false;
+    }
+    const math::Vec2 safe_extents{
+        (std::isfinite(half_extents.x) && half_extents.x > 0.0f) ? half_extents.x : 0.0f,
+        (std::isfinite(half_extents.y) && half_extents.y > 0.0f) ? half_extents.y : 0.0f,
+    };
+    const math::Aabb2 box = math::Aabb2::from_center(center, safe_extents);
     const int min_tx = world_to_tile(box.min_x, grid.tile_size());
-    const int max_tx = world_to_tile(box.max_x - 1e-4f, grid.tile_size());
+    const int max_tx = std::max(min_tx, world_to_tile(box.max_x - 1e-4f, grid.tile_size()));
     const int min_ty = world_to_tile(box.min_y, grid.tile_size());
-    const int max_ty = world_to_tile(box.max_y - 1e-4f, grid.tile_size());
+    const int max_ty = std::max(min_ty, world_to_tile(box.max_y - 1e-4f, grid.tile_size()));
 
     for (int ty = min_ty; ty <= max_ty; ++ty) {
         for (int tx = min_tx; tx <= max_tx; ++tx) {
@@ -40,10 +53,11 @@ bool footprint_can_occupy(const ElevationGrid& grid, math::Vec2 center, math::Ve
 } // namespace
 
 ElevationGrid::ElevationGrid(int width, int height, float tile_size, float tier_height_px)
-    : width_(width > 0 ? width : 1),
-      height_(height > 0 ? height : 1),
-      tile_size_(tile_size > 0.0f ? tile_size : 16.0f),
-      tier_height_px_(tier_height_px > 0.0f ? tier_height_px : 12.0f),
+    : width_(std::clamp(width, 1, kMaxGridDimension)),
+      height_(std::clamp(height, 1, kMaxGridDimension)),
+      tile_size_((std::isfinite(tile_size) && tile_size > 0.0f) ? tile_size : 16.0f),
+      tier_height_px_((std::isfinite(tier_height_px) && tier_height_px > 0.0f) ? tier_height_px
+                                                                               : 12.0f),
       cells_(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_)) {}
 
 void ElevationGrid::set_tile(int tx, int ty, std::uint8_t elevation, std::uint8_t flags) noexcept {
@@ -73,24 +87,31 @@ ObliqueMoveResult move_with_elevation(const ElevationGrid& grid,
                                       const ObliqueMoveRequest& req) noexcept {
     const TileCell start_cell = grid.sample_world(req.position.xy());
     const std::uint8_t start_tier = start_cell.elevation;
-    const bool can_climb = req.climb_requested && req.has_stamina;
+    std::uint8_t current_tier = start_tier;
+    bool can_climb = req.climb_requested && req.has_stamina;
 
     math::Vec2 pos = req.position.xy();
     ObliqueMoveResult result{};
 
-    // Axis-separated movement: X first, then Y, for smooth wall/cliff sliding
-    if (req.delta_xy.x != 0.0f) {
+    // Axis-separated movement: X first, then re-sample elevation before Y so diagonal
+    // movement cannot step down on X and then teleport up a sheer cliff on Y (or climb +2 in one tick).
+    if (std::isfinite(req.delta_xy.x) && req.delta_xy.x != 0.0f) {
         const math::Vec2 candidate_x{pos.x + req.delta_xy.x, pos.y};
-        if (footprint_can_occupy(grid, candidate_x, req.half_extents, start_tier, can_climb)) {
+        if (footprint_can_occupy(grid, candidate_x, req.half_extents, current_tier, can_climb)) {
             pos.x = candidate_x.x;
+            const std::uint8_t after_x_tier = grid.sample_world(pos).elevation;
+            if (after_x_tier > current_tier) {
+                can_climb = false; // At most +1 tier climb per fixed tick
+            }
+            current_tier = after_x_tier;
         } else {
             result.blocked_x = true;
         }
     }
 
-    if (req.delta_xy.y != 0.0f) {
+    if (std::isfinite(req.delta_xy.y) && req.delta_xy.y != 0.0f) {
         const math::Vec2 candidate_y{pos.x, pos.y + req.delta_xy.y};
-        if (footprint_can_occupy(grid, candidate_y, req.half_extents, start_tier, can_climb)) {
+        if (footprint_can_occupy(grid, candidate_y, req.half_extents, current_tier, can_climb)) {
             pos.y = candidate_y.y;
         } else {
             result.blocked_y = true;
@@ -107,7 +128,7 @@ ObliqueMoveResult move_with_elevation(const ElevationGrid& grid,
 }
 
 SpatialHash2D::SpatialHash2D(float cell_size) noexcept
-    : cell_size_(cell_size > 0.0f ? cell_size : 32.0f) {}
+    : cell_size_((std::isfinite(cell_size) && cell_size > 0.0f) ? cell_size : 32.0f) {}
 
 void SpatialHash2D::clear() noexcept { entries_.clear(); }
 
@@ -123,7 +144,7 @@ void SpatialHash2D::insert(ecs::EntityId entity, math::Vec2 position) {
 void SpatialHash2D::query_radius(math::Vec2 center, float radius,
                                  std::vector<ecs::EntityId>& out_results) const {
     out_results.clear();
-    if (radius < 0.0f) {
+    if (!std::isfinite(radius) || radius < 0.0f) {
         return;
     }
     const int min_cx = world_to_tile(center.x - radius, cell_size_);
