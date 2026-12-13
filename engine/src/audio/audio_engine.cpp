@@ -77,6 +77,7 @@ struct AudioEngine::Impl {
     // Lock-free one-shot cue counters
     std::atomic<std::uint32_t> cue_step{0U};
     std::atomic<std::uint32_t> cue_deep_step{0U};
+    std::atomic<std::uint32_t> cue_gravel_step{0U};
     std::atomic<std::uint32_t> cue_pickup{0U};
     std::atomic<std::uint32_t> cue_hint{0U};
     std::atomic<std::uint32_t> cue_dhurwin{0U};
@@ -85,10 +86,16 @@ struct AudioEngine::Impl {
     std::atomic<std::uint32_t> cue_ignite{0U};
     std::atomic<std::uint32_t> cue_raven{0U};
     std::atomic<std::uint32_t> cue_collapse{0U};
+    std::atomic<std::uint32_t> cue_trunk{0U};
+    std::atomic<std::uint32_t> cue_ambush_step{0U};
+    std::atomic<std::uint32_t> cue_impact{0U};
+    std::atomic<std::uint32_t> cue_rabbit{0U};
+    std::atomic<std::uint32_t> cue_transition{0U};
 
     // Audio-thread-only DSP state (never touched on main thread after start)
     std::uint32_t seen_step{0U};
     std::uint32_t seen_deep_step{0U};
+    std::uint32_t seen_gravel_step{0U};
     std::uint32_t seen_pickup{0U};
     std::uint32_t seen_hint{0U};
     std::uint32_t seen_dhurwin{0U};
@@ -97,6 +104,11 @@ struct AudioEngine::Impl {
     std::uint32_t seen_ignite{0U};
     std::uint32_t seen_raven{0U};
     std::uint32_t seen_collapse{0U};
+    std::uint32_t seen_trunk{0U};
+    std::uint32_t seen_ambush_step{0U};
+    std::uint32_t seen_impact{0U};
+    std::uint32_t seen_rabbit{0U};
+    std::uint32_t seen_transition{0U};
 
     FastNoise rng{};
     float wind_lfo_phase{0.0f};
@@ -152,6 +164,9 @@ struct AudioEngine::Impl {
         if (poll(cue_deep_step, seen_deep_step)) {
             spawn_burst(0.135f, 0.08f, 0.22f);
         }
+        if (poll(cue_gravel_step, seen_gravel_step)) {
+            spawn_burst(0.065f, 0.36f, 0.15f);
+        }
         if (poll(cue_pickup, seen_pickup)) {
             spawn_burst(0.11f, 0.28f, 0.14f, 520.0f);
         }
@@ -184,6 +199,22 @@ struct AudioEngine::Impl {
         }
         if (poll(cue_collapse, seen_collapse)) {
             spawn_burst(0.45f, 0.04f, 0.36f, 64.0f);
+        }
+        if (poll(cue_trunk, seen_trunk)) {
+            spawn_burst(0.16f, 0.26f, 0.20f, 340.0f);
+        }
+        if (poll(cue_ambush_step, seen_ambush_step)) {
+            spawn_burst(0.095f, 0.30f, 0.28f, 115.0f);
+        }
+        if (poll(cue_impact, seen_impact)) {
+            spawn_burst(0.50f, 0.035f, 0.42f, 52.0f);
+        }
+        if (poll(cue_rabbit, seen_rabbit)) {
+            spawn_burst(0.18f, 0.16f, 0.13f);
+        }
+        if (poll(cue_transition, seen_transition)) {
+            spawn_chime(146.83f, 2.4f, 0.10f);
+            spawn_chime(220.00f, 2.2f, 0.08f);
         }
 
         for (ma_uint32 i = 0; i < frame_count; ++i) {
@@ -345,7 +376,7 @@ void AudioEngine::set_ambient(const AmbientAudioParams& params) noexcept {
     impl_->master_volume.store(params.master_volume, std::memory_order_relaxed);
 }
 
-void AudioEngine::trigger_cues(const gameplay::Day5AudioCues& cues) noexcept {
+void AudioEngine::trigger_cues(const gameplay::GameplayAudioCues& cues) noexcept {
     if (!impl_) return;
     if (cues.footstep) {
         if (cues.deep_snow_step) {
@@ -354,6 +385,7 @@ void AudioEngine::trigger_cues(const gameplay::Day5AudioCues& cues) noexcept {
             impl_->cue_step.fetch_add(1U, std::memory_order_relaxed);
         }
     }
+    if (cues.gravel_step) impl_->cue_gravel_step.fetch_add(1U, std::memory_order_relaxed);
     if (cues.pickup) impl_->cue_pickup.fetch_add(1U, std::memory_order_relaxed);
     if (cues.hint_chime) impl_->cue_hint.fetch_add(1U, std::memory_order_relaxed);
     if (cues.dhurwin_chime) impl_->cue_dhurwin.fetch_add(1U, std::memory_order_relaxed);
@@ -362,6 +394,11 @@ void AudioEngine::trigger_cues(const gameplay::Day5AudioCues& cues) noexcept {
     if (cues.fire_ignited) impl_->cue_ignite.fetch_add(1U, std::memory_order_relaxed);
     if (cues.raven_caw) impl_->cue_raven.fetch_add(1U, std::memory_order_relaxed);
     if (cues.collapse_thud) impl_->cue_collapse.fetch_add(1U, std::memory_order_relaxed);
+    if (cues.trunk_rummage) impl_->cue_trunk.fetch_add(1U, std::memory_order_relaxed);
+    if (cues.approaching_footsteps) impl_->cue_ambush_step.fetch_add(1U, std::memory_order_relaxed);
+    if (cues.impact_blackout) impl_->cue_impact.fetch_add(1U, std::memory_order_relaxed);
+    if (cues.rabbit_rustle) impl_->cue_rabbit.fetch_add(1U, std::memory_order_relaxed);
+    if (cues.scene_transition) impl_->cue_transition.fetch_add(1U, std::memory_order_relaxed);
 }
 
 } // namespace dorian::audio

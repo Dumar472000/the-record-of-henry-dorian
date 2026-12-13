@@ -12,7 +12,7 @@ Never declare a rendering, shader, or art change complete on compilation alone.
 ## Mandatory Verification Steps
 1. **Build cleanly:** Run `.\scripts\build.ps1 -Test` and confirm exit code `0`.
 2. **Render offscreen frame:** Run:
-   `.\build\windows-debug\game\henry_dorian.exe --capture-scene <scene_id> --out captures/<scene_id>.png`
+   `.\build\windows-debug\henry_dorian.exe --capture-scene <scene_id> --out captures/<scene_id>.png`
 3. **Inspect visually:** Call `read_file` on `captures/<scene_id>.png`.
 4. **Score against PASS/FAIL Rubric:**
    - [ ] **Pixel Integrity:** Sharp integer-scaled pixels, zero mixels, readable silhouettes at `480×270`.

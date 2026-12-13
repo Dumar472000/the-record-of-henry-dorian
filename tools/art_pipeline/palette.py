@@ -24,6 +24,15 @@ PALETTES: dict[str, list[tuple[int, int, int]]] = {
         (0xED, 0xEA, 0xE1),  # Cold-Press Cream
         (0xB8, 0x3B, 0x44),  # Rabbit Crimson (Act I accent)
     ],
+    "white_expanse_ice": [
+        (0x1E, 0x25, 0x38),  # Glacial Charcoal (deep ink)
+        (0x34, 0x43, 0x5E),  # Pine Shadow
+        (0x4A, 0x5D, 0x7A),  # Alpine Blue-Gray
+        (0x7B, 0x93, 0xB0),  # Blizzard Mid
+        (0xA8, 0xBD, 0xD1),  # Frost Wash
+        (0xD3, 0xDC, 0xDE),  # Soft Drift
+        (0xED, 0xEA, 0xE1),  # Cold-Press Cream
+    ],
     "dhurwin_pastel": [
         (0x1E, 0x25, 0x38),  # Glacial Charcoal
         (0x3A, 0x2B, 0x28),  # Burnt Umber (warm ink)

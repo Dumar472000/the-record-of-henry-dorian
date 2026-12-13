@@ -1,14 +1,16 @@
 #pragma once
 
-#include "dorian/gameplay/day5_slice.hpp"
+#include "dorian/gameplay/scene_manager.hpp"
 #include "dorian/render/gpu_context.hpp"
 #include "dorian/render/pastel_renderer.hpp"
 
 #include <SDL3/SDL.h>
 
+#include <optional>
+
 namespace dorian::game {
 
-/// Debug-only Dear ImGui live survival/shader tuner toggled with F1 (compiled out in Release).
+/// Debug-only Dear ImGui live survival/shader/scene tuner toggled with F1 (compiled out in Release).
 class DebugTuner {
 public:
     DebugTuner() = default;
@@ -27,11 +29,12 @@ public:
 
     void render_overlay(SDL_GPUCommandBuffer* cmd,
                         SDL_GPUTexture* swapchain_tex,
-                        gameplay::Day5Slice& slice,
+                        gameplay::SceneManager& scene_mgr,
                         render::FrameParams& frame_params,
                         float& master_volume,
                         bool& out_reload_shaders_requested,
-                        bool& out_reset_requested) noexcept;
+                        bool& out_reset_requested,
+                        std::optional<gameplay::SceneId>& out_jump_scene_requested) noexcept;
 
 private:
     SDL_GPUDevice* device_{nullptr};

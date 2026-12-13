@@ -564,6 +564,23 @@ bool PastelRenderer::reload_shaders(std::string& out_error) {
     return true;
 }
 
+bool PastelRenderer::set_scene_textures(const std::filesystem::path& sprite_atlas_png,
+                                        const std::filesystem::path& watercolor_sky_png,
+                                        std::string& out_error) {
+    auto next_atlas = load_png_texture(device_, sprite_atlas_png, out_error);
+    if (!next_atlas) {
+        return false;
+    }
+    auto next_sky = load_png_texture(device_, watercolor_sky_png, out_error);
+    if (!next_sky) {
+        return false;
+    }
+    SDL_WaitForGPUIdle(device_);
+    atlas_tex_ = std::move(next_atlas);
+    sky_tex_ = std::move(next_sky);
+    return true;
+}
+
 void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
                                          const SpriteBatchQueue& batch,
                                          const FrameParams& params) noexcept {

@@ -31,6 +31,7 @@ struct FirecraftState {
 struct FirecraftInput {
     bool deep_breath_held{false};
     bool dhurwin_guiding{false};
+    bool solo_trembling_lock{false};
     bool strike_just_pressed{false};
     float warmth{50.0f};
     float dread{40.0f};

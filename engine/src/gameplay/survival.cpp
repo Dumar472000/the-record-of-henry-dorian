@@ -37,8 +37,15 @@ SurvivalStepResult step_survival(SurvivalState& state,
         state.frost_tremor_sec = std::max(0.0f, state.frost_tremor_sec - dt_sec * 2.5f);
     } else {
         float cold_mult = 1.0f;
-        if (exposed) cold_mult *= tuning.exposed_windchill_mult;
+        if (exposed) {
+            float wind_mult = tuning.exposed_windchill_mult;
+            if (ctx.has_wraps) {
+                wind_mult *= (1.0f - tuning.wraps_windchill_reduction);
+            }
+            cold_mult *= wind_mult;
+        }
         if (deep_snow) cold_mult *= tuning.deep_snow_cold_mult;
+        if (ctx.bare_state) cold_mult *= tuning.bare_state_cold_mult;
         if (sheltered) cold_mult *= tuning.shelter_cold_mult;
         if (ctx.climbing) cold_mult *= 1.25f;
         state.warmth = std::clamp(state.warmth - tuning.base_cold_drain * cold_mult * dt_sec, 0.0f, 100.0f);

@@ -10,6 +10,8 @@ struct SurvivalTuning {
     float base_cold_drain{0.55f};
     float exposed_windchill_mult{2.2f};
     float deep_snow_cold_mult{1.4f};
+    float bare_state_cold_mult{1.6f};
+    float wraps_windchill_reduction{0.45f};
     float shelter_cold_mult{0.42f};
     float fire_warmth_rate{16.0f};
 
@@ -49,6 +51,8 @@ struct SurvivalContext {
     bool deep_breath_held{false};
     bool moving{false};
     bool climbing{false};
+    bool bare_state{false};
+    bool has_wraps{false};
 };
 
 struct SurvivalStepResult {

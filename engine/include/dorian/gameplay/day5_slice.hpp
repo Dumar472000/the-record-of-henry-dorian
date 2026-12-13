@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dorian/gameplay/audio_cues.hpp"
 #include "dorian/gameplay/companion.hpp"
 #include "dorian/gameplay/firecraft.hpp"
 #include "dorian/gameplay/survival.hpp"
@@ -27,19 +28,6 @@ struct ForagePickup {
     bool collected{false};
 };
 
-struct Day5AudioCues {
-    bool footstep{false};
-    bool deep_snow_step{false};
-    bool pickup{false};
-    bool hint_chime{false};
-    bool dhurwin_chime{false};
-    bool flint_spark{false};
-    bool flint_fail{false};
-    bool fire_ignited{false};
-    bool collapse_thud{false};
-    bool raven_caw{false};
-};
-
 /// Complete headless simulation of Phase 3 ("Day 5: The Hint") across a 960x640 Pine Basin.
 class Day5Slice {
 public:
@@ -50,6 +38,10 @@ public:
     static constexpr std::size_t kPickupCount = 6U;
 
     Day5Slice();
+
+    void attach_narrative(narrative::NarrativeState* shared) noexcept {
+        external_narrative_ = shared;
+    }
 
     void reset();
     Day5AudioCues fixed_update(const input::InputState& input, float dt_sec);
@@ -75,7 +67,9 @@ public:
     [[nodiscard]] const ForageInventory& inventory() const noexcept { return inventory_; }
     [[nodiscard]] const FirecraftState& firecraft() const noexcept { return firecraft_; }
     [[nodiscard]] const CompanionState& companion() const noexcept { return companion_; }
-    [[nodiscard]] const narrative::NarrativeState& narrative() const noexcept { return narrative_; }
+    [[nodiscard]] const narrative::NarrativeState& narrative() const noexcept {
+        return external_narrative_ != nullptr ? *external_narrative_ : narrative_;
+    }
     [[nodiscard]] const std::array<ForagePickup, kPickupCount>& pickups() const noexcept {
         return pickups_;
     }
@@ -99,6 +93,10 @@ public:
     [[nodiscard]] float collapse_fade() const noexcept { return collapse_fade_; }
 
 private:
+    narrative::NarrativeState& active_narrative() noexcept {
+        return external_narrative_ != nullptr ? *external_narrative_ : narrative_;
+    }
+
     void build_basin_terrain() noexcept;
     void show_speech(std::string_view speaker, std::string_view line, float duration_sec) noexcept;
     void update_context_prompt() noexcept;
@@ -111,6 +109,7 @@ private:
     FirecraftState firecraft_{};
     CompanionState companion_{};
     narrative::NarrativeState narrative_{};
+    narrative::NarrativeState* external_narrative_{nullptr};
     std::array<ForagePickup, kPickupCount> pickups_{};
 
     math::Vec3 henry_prev_{};

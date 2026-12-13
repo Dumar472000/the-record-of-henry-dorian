@@ -1,11 +1,13 @@
+#include "act1_presenter.hpp"
 #include "day5_presenter.hpp"
 #include "debug_tuner.hpp"
+#include "prologue_presenter.hpp"
 
 #include "dorian/assets/sprite_atlas.hpp"
 #include "dorian/audio/audio_engine.hpp"
 #include "dorian/core/fixed_timestep.hpp"
 #include "dorian/core/version.hpp"
-#include "dorian/gameplay/day5_slice.hpp"
+#include "dorian/gameplay/scene_manager.hpp"
 #include "dorian/input/input_state.hpp"
 #include "dorian/render/gpu_context.hpp"
 #include "dorian/render/pastel_renderer.hpp"
@@ -18,6 +20,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -60,8 +63,9 @@ dorian::input::ActionMask poll_keyboard_actions() noexcept {
     return mask;
 }
 
-void walk_slice_to(dorian::gameplay::Day5Slice& slice,
-                   dorian::game::Day5Presenter& presenter,
+template <typename SceneT, typename PresenterT>
+void walk_scene_to(SceneT& scene,
+                   PresenterT& presenter,
                    dorian::input::InputState& input,
                    dorian::math::Vec2 target,
                    int max_ticks = 900) {
@@ -70,46 +74,50 @@ void walk_slice_to(dorian::gameplay::Day5Slice& slice,
     constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
 
     for (int i = 0; i < max_ticks; ++i) {
-        const auto d = target - slice.henry_pos().xy();
-        if (d.length() < 8.0f) break;
+        const auto d = target - scene.henry_pos().xy();
+        if (d.length() < 8.5f) break;
         dorian::input::ActionMask mask = action_bit(Action::Climb);
         if (d.x < -3.0f) mask |= action_bit(Action::MoveLeft);
         if (d.x > 3.0f) mask |= action_bit(Action::MoveRight);
         if (d.y < -3.0f) mask |= action_bit(Action::MoveUp);
         if (d.y > 3.0f) mask |= action_bit(Action::MoveDown);
         input.advance_frame(mask, dt);
-        (void)slice.fixed_update(input, dt);
-        presenter.update_visuals(slice, dt);
+        (void)scene.fixed_update(input, dt);
+        presenter.update_visuals(scene, dt);
     }
 }
 
-void advance_to_lit_campfire(dorian::gameplay::Day5Slice& slice,
-                             dorian::game::Day5Presenter& presenter,
-                             dorian::input::InputState& input) {
+template <typename SceneT, typename PresenterT>
+void tap_interact(SceneT& scene, PresenterT& presenter, dorian::input::InputState& input) {
     using dorian::input::Action;
     using dorian::input::action_bit;
     constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
 
-    // Gather bark & twigs
-    walk_slice_to(slice, presenter, input, slice.pickups()[0].pos.xy());
     input.advance_frame(action_bit(Action::Interact), dt);
-    (void)slice.fixed_update(input, dt);
+    (void)scene.fixed_update(input, dt);
+    presenter.update_visuals(scene, dt);
     input.advance_frame(0U, dt);
-    (void)slice.fixed_update(input, dt);
+    (void)scene.fixed_update(input, dt);
+    presenter.update_visuals(scene, dt);
+}
 
-    walk_slice_to(slice, presenter, input, slice.pickups()[1].pos.xy());
-    input.advance_frame(action_bit(Action::Interact), dt);
-    (void)slice.fixed_update(input, dt);
-    input.advance_frame(0U, dt);
-    (void)slice.fixed_update(input, dt);
+void advance_day5_to_lit_campfire(dorian::gameplay::Day5Slice& slice,
+                                  dorian::game::Day5Presenter& presenter,
+                                  dorian::input::InputState& input) {
+    using dorian::input::Action;
+    using dorian::input::action_bit;
+    constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
 
-    // Discover Hint #0 -> meet Dhurwin -> light campfire together
-    walk_slice_to(slice, presenter, input, slice.companion().hints[0].pos.xy());
-    walk_slice_to(slice, presenter, input, slice.companion().pos.xy());
-    walk_slice_to(slice, presenter, input, slice.fire_pos().xy() + dorian::math::Vec2{-22.0f, 8.0f});
+    walk_scene_to(slice, presenter, input, slice.pickups()[0].pos.xy());
+    tap_interact(slice, presenter, input);
+    walk_scene_to(slice, presenter, input, slice.pickups()[1].pos.xy());
+    tap_interact(slice, presenter, input);
 
-    input.advance_frame(action_bit(Action::Interact), dt);
-    (void)slice.fixed_update(input, dt);
+    walk_scene_to(slice, presenter, input, slice.companion().hints[0].pos.xy());
+    walk_scene_to(slice, presenter, input, slice.companion().pos.xy());
+    walk_scene_to(slice, presenter, input, slice.fire_pos().xy() + dorian::math::Vec2{-22.0f, 8.0f});
+
+    tap_interact(slice, presenter, input);
 
     int cooldown = 0;
     for (int t = 0; t < 600 && !slice.firecraft().lit; ++t) {
@@ -125,7 +133,6 @@ void advance_to_lit_campfire(dorian::gameplay::Day5Slice& slice,
         presenter.update_visuals(slice, dt);
     }
 
-    // Let Dhurwin settle peacefully beside the crackling campfire
     for (int t = 0; t < 90; ++t) {
         input.advance_frame(0U, dt);
         (void)slice.fixed_update(input, dt);
@@ -133,10 +140,52 @@ void advance_to_lit_campfire(dorian::gameplay::Day5Slice& slice,
     }
 }
 
+void advance_prologue_to_open_trunk(dorian::gameplay::PrologueScene& scene,
+                                    dorian::game::ProloguePresenter& presenter,
+                                    dorian::input::InputState& input) {
+    using dorian::input::Action;
+    using dorian::input::action_bit;
+    constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
+
+    walk_scene_to(scene, presenter, input, scene.rear_tire_pos().xy());
+    tap_interact(scene, presenter, input);
+    walk_scene_to(scene, presenter, input, scene.front_tire_pos().xy());
+    tap_interact(scene, presenter, input);
+
+    for (int i = 0; i < 65; ++i) {
+        input.advance_frame(action_bit(Action::DeepBreath), dt);
+        (void)scene.fixed_update(input, dt);
+        presenter.update_visuals(scene, dt);
+    }
+
+    walk_scene_to(scene, presenter, input, scene.trunk_pos().xy());
+    tap_interact(scene, presenter, input);
+    tap_interact(scene, presenter, input);
+}
+
+void advance_act1_to_crimson_rabbit(dorian::gameplay::Act1HollowScene& scene,
+                                    dorian::game::Act1Presenter& presenter,
+                                    dorian::input::InputState& input) {
+    constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
+    input.advance_frame(0U, dt);
+    (void)scene.fixed_update(input, dt);
+    presenter.update_visuals(scene, dt);
+
+    walk_scene_to(scene, presenter, input, scene.wraps_pos().xy());
+    tap_interact(scene, presenter, input);
+
+    walk_scene_to(scene, presenter, input, {368.0f, 412.0f});
+    walk_scene_to(scene, presenter, input, {368.0f, 320.0f});
+    walk_scene_to(scene, presenter, input, {560.0f, 290.0f});
+    walk_scene_to(scene, presenter, input, {560.0f, 224.0f});
+    walk_scene_to(scene, presenter, input, scene.rabbit_pos().xy() + dorian::math::Vec2{-22.0f, 12.0f});
+}
+
 struct CliOptions {
     bool smoke_test{false};
+    std::string start_scene{"prologue_monet"};
     std::string capture_scene;
-    std::string capture_out{"captures/day5_campfire.png"};
+    std::string capture_out{"captures/prologue_road.png"};
     int capture_scale{2};
     int capture_frames{24};
     int palette_override{-1};
@@ -150,6 +199,8 @@ CliOptions parse_cli(int argc, char* argv[]) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke-test") {
             opts.smoke_test = true;
+        } else if (arg == "--start-scene" && i + 1 < argc) {
+            opts.start_scene = argv[++i];
         } else if (arg == "--capture-scene" && i + 1 < argc) {
             opts.capture_scene = argv[++i];
         } else if (arg == "--out" && i + 1 < argc) {
@@ -169,6 +220,19 @@ CliOptions parse_cli(int argc, char* argv[]) {
         }
     }
     return opts;
+}
+
+std::optional<dorian::gameplay::SceneId> parse_scene_id(std::string_view name) noexcept {
+    if (name == "prologue" || name == "prologue_monet") {
+        return dorian::gameplay::SceneId::PrologueMonetNight;
+    }
+    if (name == "act1" || name == "act1_hollow") {
+        return dorian::gameplay::SceneId::Act1HollowRavens;
+    }
+    if (name == "day5" || name == "day5_hollow" || name == "act2") {
+        return dorian::gameplay::SceneId::Act2Day5Hint;
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -196,24 +260,41 @@ int main(int argc, char* argv[]) {
               << '\n';
 
     const auto asset_root = resolve_asset_root();
-    auto atlas = dorian::assets::SpriteAtlas::load_from_file(
+
+    auto prologue_atlas = dorian::assets::SpriteAtlas::load_from_file(
+        (asset_root / "atlases/prologue.json").string(), err);
+    if (!prologue_atlas.has_value()) {
+        std::cerr << "[dorian] Prologue atlas load error: " << err << '\n';
+        gpu.reset();
+        SDL_Quit();
+        return 1;
+    }
+    auto act1_atlas = dorian::assets::SpriteAtlas::load_from_file(
+        (asset_root / "atlases/act1_hollow.json").string(), err);
+    if (!act1_atlas.has_value()) {
+        std::cerr << "[dorian] Act I atlas load error: " << err << '\n';
+        gpu.reset();
+        SDL_Quit();
+        return 1;
+    }
+    auto day5_atlas = dorian::assets::SpriteAtlas::load_from_file(
         (asset_root / "atlases/day5_slice.json").string(), err);
-    if (!atlas.has_value()) {
-        std::cerr << "[dorian] Atlas load error: " << err << '\n';
+    if (!day5_atlas.has_value()) {
+        std::cerr << "[dorian] Day 5 atlas load error: " << err << '\n';
         gpu.reset();
         SDL_Quit();
         return 1;
     }
 
-    const dorian::render::PastelAssetPaths asset_paths{
-        asset_root / "atlases/day5_slice.png",
-        asset_root / "textures/monet_ridge_sky.png",
+    const dorian::render::PastelAssetPaths initial_paths{
+        asset_root / "atlases/prologue.png",
+        asset_root / "textures/monet_night_sky.png",
         asset_root / "textures/cold_press_paper_albedo.png",
         asset_root / "textures/cold_press_paper_tooth.png",
         asset_root / "textures/journal_spread.png",
     };
 
-    auto renderer = dorian::render::PastelRenderer::create(*gpu, asset_paths, err);
+    auto renderer = dorian::render::PastelRenderer::create(*gpu, initial_paths, err);
     if (!renderer.has_value()) {
         std::cerr << "[dorian] PastelRenderer init error: " << err << '\n';
         gpu.reset();
@@ -221,35 +302,124 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    dorian::gameplay::Day5Slice slice;
-    dorian::game::Day5Presenter presenter;
-    if (!presenter.init(*atlas, err)) {
-        std::cerr << "[dorian] Day5Presenter init error: " << err << '\n';
+    dorian::game::ProloguePresenter prologue_presenter;
+    dorian::game::Act1Presenter act1_presenter;
+    dorian::game::Day5Presenter day5_presenter;
+    if (!prologue_presenter.init(*prologue_atlas, err) ||
+        !act1_presenter.init(*act1_atlas, err) ||
+        !day5_presenter.init(*day5_atlas, err)) {
+        std::cerr << "[dorian] Presenter init error: " << err << '\n';
         renderer.reset();
         gpu.reset();
         SDL_Quit();
         return 1;
     }
 
+    dorian::gameplay::SceneManager scene_mgr;
+    dorian::gameplay::SceneId loaded_gpu_scene = dorian::gameplay::SceneId::PrologueMonetNight;
+
+    auto ensure_scene_gpu_assets = [&](dorian::gameplay::SceneId id, std::string& out_err) -> bool {
+        if (id == loaded_gpu_scene) {
+            return true;
+        }
+        std::filesystem::path atlas_png;
+        std::filesystem::path sky_png;
+        switch (id) {
+            case dorian::gameplay::SceneId::PrologueMonetNight:
+                atlas_png = asset_root / "atlases/prologue.png";
+                sky_png = asset_root / "textures/monet_night_sky.png";
+                prologue_presenter.reset_visuals();
+                break;
+            case dorian::gameplay::SceneId::Act1HollowRavens:
+                atlas_png = asset_root / "atlases/act1_hollow.png";
+                sky_png = asset_root / "textures/monet_blizzard_sky.png";
+                act1_presenter.reset_visuals();
+                break;
+            case dorian::gameplay::SceneId::Act2Day5Hint:
+                atlas_png = asset_root / "atlases/day5_slice.png";
+                sky_png = asset_root / "textures/monet_ridge_sky.png";
+                day5_presenter.reset_visuals();
+                break;
+        }
+        if (!renderer->set_scene_textures(atlas_png, sky_png, out_err)) {
+            return false;
+        }
+        loaded_gpu_scene = id;
+        return true;
+    };
+
     dorian::render::SpriteBatchQueue batch;
     batch.reserve(4096U);
     dorian::input::InputState input_state;
 
     dorian::render::FrameParams frame_params{};
-    frame_params.palette = dorian::render::ActPalette::Act23DhurwinPastel;
+    frame_params.palette = dorian::render::ActPalette::PrologueMonet;
     frame_params.paper_opacity = 0.14f;
     frame_params.crayon_jitter_scale = 1.0f;
 
+    auto update_active_presenter = [&](float dt) noexcept {
+        switch (scene_mgr.active_scene()) {
+            case dorian::gameplay::SceneId::PrologueMonetNight:
+                prologue_presenter.update_visuals(scene_mgr.prologue(), dt);
+                break;
+            case dorian::gameplay::SceneId::Act1HollowRavens:
+                act1_presenter.update_visuals(scene_mgr.act1(), dt);
+                break;
+            case dorian::gameplay::SceneId::Act2Day5Hint:
+                day5_presenter.update_visuals(scene_mgr.day5(), dt);
+                break;
+        }
+    };
+
+    auto sync_and_build_active = [&](float alpha, bool preserve_manual_palette) noexcept {
+        const auto saved_pal = frame_params.palette;
+        switch (scene_mgr.active_scene()) {
+            case dorian::gameplay::SceneId::PrologueMonetNight:
+                prologue_presenter.sync_frame_params(
+                    scene_mgr.prologue(), frame_params, alpha, scene_mgr.transition_fade());
+                if (preserve_manual_palette) frame_params.palette = saved_pal;
+                prologue_presenter.build_batch(scene_mgr.prologue(), *prologue_atlas, batch, alpha);
+                break;
+            case dorian::gameplay::SceneId::Act1HollowRavens:
+                act1_presenter.sync_frame_params(
+                    scene_mgr.act1(), frame_params, alpha, scene_mgr.transition_fade());
+                if (preserve_manual_palette) frame_params.palette = saved_pal;
+                act1_presenter.build_batch(scene_mgr.act1(), *act1_atlas, batch, alpha);
+                break;
+            case dorian::gameplay::SceneId::Act2Day5Hint:
+                day5_presenter.sync_frame_params(scene_mgr.day5(), frame_params, alpha);
+                frame_params.palette =
+                    preserve_manual_palette ? saved_pal : dorian::render::ActPalette::Act23DhurwinPastel;
+                frame_params.collapse_fade =
+                    std::max(frame_params.collapse_fade, scene_mgr.transition_fade());
+                day5_presenter.build_batch(scene_mgr.day5(), *day5_atlas, batch, alpha);
+                break;
+        }
+    };
+
     if (cli.smoke_test) {
         constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
-        input_state.advance_frame(0U, dt);
-        (void)slice.fixed_update(input_state, dt);
-        presenter.update_visuals(slice, dt);
-        presenter.sync_frame_params(slice, frame_params, 1.0f);
-        presenter.build_batch(slice, *atlas, batch, 1.0f);
-        const bool ok = renderer->render_to_swapchain(batch, frame_params);
-        std::cout << "[dorian] 5-pass PastelRenderer GPU smoke-test: " << (ok ? "PASS" : "FAIL")
-                  << '\n';
+        bool ok = true;
+        for (const auto id : {dorian::gameplay::SceneId::PrologueMonetNight,
+                              dorian::gameplay::SceneId::Act1HollowRavens,
+                              dorian::gameplay::SceneId::Act2Day5Hint}) {
+            scene_mgr.jump_to_scene(id);
+            if (!ensure_scene_gpu_assets(id, err)) {
+                std::cerr << "[dorian] Smoke texture swap error: " << err << '\n';
+                ok = false;
+                break;
+            }
+            input_state.advance_frame(0U, dt);
+            (void)scene_mgr.fixed_update(input_state, dt);
+            update_active_presenter(dt);
+            sync_and_build_active(1.0f, false);
+            if (!renderer->render_to_swapchain(batch, frame_params)) {
+                ok = false;
+                break;
+            }
+        }
+        std::cout << "[dorian] 5-pass PastelRenderer 3-scene GPU smoke-test: "
+                  << (ok ? "PASS" : "FAIL") << '\n';
         renderer.reset();
         gpu.reset();
         SDL_Quit();
@@ -258,46 +428,106 @@ int main(int argc, char* argv[]) {
 
     if (!cli.capture_scene.empty()) {
         constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
-        if (cli.capture_scene == "day5_hollow") {
-            frame_params.palette = dorian::render::ActPalette::Act1WhiteExpanse;
+        bool manual_palette = false;
+
+        if (cli.capture_scene == "prologue_road") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::PrologueMonetNight);
             for (int f = 0; f < cli.capture_frames; ++f) {
                 input_state.advance_frame(0U, dt);
-                (void)slice.fixed_update(input_state, dt);
-                presenter.update_visuals(slice, dt);
+                (void)scene_mgr.fixed_update(input_state, dt);
+                update_active_presenter(dt);
+            }
+        } else if (cli.capture_scene == "prologue_trunk") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::PrologueMonetNight);
+            advance_prologue_to_open_trunk(scene_mgr.prologue(), prologue_presenter, input_state);
+        } else if (cli.capture_scene == "act1_wake") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act1HollowRavens);
+            for (int f = 0; f < cli.capture_frames; ++f) {
+                input_state.advance_frame(0U, dt);
+                (void)scene_mgr.fixed_update(input_state, dt);
+                update_active_presenter(dt);
+            }
+        } else if (cli.capture_scene == "act1_crimson_trail") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act1HollowRavens);
+            advance_act1_to_crimson_rabbit(scene_mgr.act1(), act1_presenter, input_state);
+        } else if (cli.capture_scene == "act1_cold_fire") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act1HollowRavens);
+            auto& a1 = scene_mgr.act1();
+            walk_scene_to(a1, act1_presenter, input_state, a1.wraps_pos().xy());
+            tap_interact(a1, act1_presenter, input_state);
+            walk_scene_to(a1, act1_presenter, input_state, a1.twigs()[0].pos.xy());
+            tap_interact(a1, act1_presenter, input_state);
+            walk_scene_to(a1, act1_presenter, input_state, a1.firepit_pos().xy() + dorian::math::Vec2{-18.0f, 8.0f});
+            tap_interact(a1, act1_presenter, input_state);
+            for (int f = 0; f < 18; ++f) {
+                input_state.advance_frame(0U, dt);
+                (void)a1.fixed_update(input_state, dt);
+                act1_presenter.update_visuals(a1, dt);
+            }
+        } else if (cli.capture_scene == "act1_journal") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::PrologueMonetNight);
+            advance_prologue_to_open_trunk(scene_mgr.prologue(), prologue_presenter, input_state);
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act1HollowRavens);
+            advance_act1_to_crimson_rabbit(scene_mgr.act1(), act1_presenter, input_state);
+            tap_interact(scene_mgr.act1(), act1_presenter, input_state);
+            scene_mgr.act1().set_journal_open(true);
+            frame_params.palette = dorian::render::ActPalette::Act5EpilogueDawn;
+            manual_palette = true;
+        } else if (cli.capture_scene == "day5_hollow") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act2Day5Hint);
+            frame_params.palette = dorian::render::ActPalette::Act1WhiteExpanse;
+            manual_palette = true;
+            for (int f = 0; f < cli.capture_frames; ++f) {
+                input_state.advance_frame(0U, dt);
+                (void)scene_mgr.fixed_update(input_state, dt);
+                update_active_presenter(dt);
             }
         } else if (cli.capture_scene == "day5_campfire" || cli.capture_scene == "campfire_ridge") {
-            frame_params.palette = dorian::render::ActPalette::Act23DhurwinPastel;
-            advance_to_lit_campfire(slice, presenter, input_state);
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act2Day5Hint);
+            advance_day5_to_lit_campfire(scene_mgr.day5(), day5_presenter, input_state);
         } else if (cli.capture_scene == "day5_journal") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act2Day5Hint);
             frame_params.palette = dorian::render::ActPalette::Act5EpilogueDawn;
-            advance_to_lit_campfire(slice, presenter, input_state);
-            slice.set_journal_open(true);
+            manual_palette = true;
+            advance_day5_to_lit_campfire(scene_mgr.day5(), day5_presenter, input_state);
+            scene_mgr.day5().set_journal_open(true);
         } else if (cli.capture_scene == "day5_frost" || cli.capture_scene == "campfire_frost") {
+            scene_mgr.jump_to_scene(dorian::gameplay::SceneId::Act2Day5Hint);
             frame_params.palette = dorian::render::ActPalette::Act1WhiteExpanse;
-            slice.survival().warmth = 16.0f;
-            slice.survival().dread = 72.0f;
+            manual_palette = true;
+            scene_mgr.day5().survival().warmth = 16.0f;
+            scene_mgr.day5().survival().dread = 72.0f;
             for (int f = 0; f < cli.capture_frames; ++f) {
                 input_state.advance_frame(0U, dt);
-                (void)slice.fixed_update(input_state, dt);
-                presenter.update_visuals(slice, dt);
+                (void)scene_mgr.fixed_update(input_state, dt);
+                update_active_presenter(dt);
             }
         } else {
             std::cerr << "[dorian] Unknown scene id '" << cli.capture_scene
-                      << "'. Available: day5_hollow, day5_campfire, day5_journal, day5_frost\n";
+                      << "'. Available: prologue_road, prologue_trunk, act1_wake, "
+                         "act1_crimson_trail, act1_cold_fire, act1_journal, day5_hollow, "
+                         "day5_campfire, day5_journal, day5_frost\n";
             renderer.reset();
             gpu.reset();
             SDL_Quit();
             return 1;
         }
 
-        presenter.sync_frame_params(slice, frame_params, 1.0f);
+        if (!ensure_scene_gpu_assets(scene_mgr.active_scene(), err)) {
+            std::cerr << "[dorian] Capture scene texture error: " << err << '\n';
+            renderer.reset();
+            gpu.reset();
+            SDL_Quit();
+            return 1;
+        }
+
+        sync_and_build_active(1.0f, manual_palette);
         if (cli.palette_override >= 0) {
             frame_params.palette = static_cast<dorian::render::ActPalette>(cli.palette_override);
         }
         if (cli.warmth_override >= 0.0f) frame_params.warmth = cli.warmth_override;
         if (cli.dread_override >= 0.0f) frame_params.dread = cli.dread_override;
 
-        presenter.build_batch(slice, *atlas, batch, 1.0f);
         if (cli.capture_out.empty()) {
             std::cerr << "[dorian] --out path cannot be empty\n";
             renderer.reset();
@@ -322,7 +552,18 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // Interactive Playable Mode: Initialize Procedural miniaudio DSP + Debug-Only ImGui Tuner (F1)
+    // Interactive Playable Mode: start at requested scene (default: Prologue -> Act I -> Act II)
+    const auto start_id =
+        parse_scene_id(cli.start_scene).value_or(dorian::gameplay::SceneId::PrologueMonetNight);
+    scene_mgr.jump_to_scene(start_id);
+    if (!ensure_scene_gpu_assets(start_id, err)) {
+        std::cerr << "[dorian] Failed loading starting scene textures: " << err << '\n';
+        renderer.reset();
+        gpu.reset();
+        SDL_Quit();
+        return 1;
+    }
+
     dorian::audio::AudioEngine audio;
     std::string audio_err;
     if (audio.init(audio_err)) {
@@ -334,8 +575,9 @@ int main(int argc, char* argv[]) {
     dorian::game::DebugTuner tuner;
     (void)tuner.init(*gpu, renderer->swapchain_format());
 
-    std::cout << "[dorian] Day 5: The Hint | WASD move | Space climb | F interact/flint | "
-                 "R deep breath | E call Dhurwin | Tab journal | F1 live tuner | F5 reload HLSL | F12 PNG\n";
+    std::cout << "[dorian] Phase 4A Campaign | Start: " << dorian::gameplay::scene_id_name(start_id)
+              << " | WASD move | Space climb | F interact/flint | R deep breath | E call Dhurwin | "
+                 "Tab journal | F1 live tuner | F5 reload HLSL | F12 PNG\n";
 
     dorian::core::FixedTimestep timestep{};
     Uint64 last_ns = SDL_GetTicksNS();
@@ -343,6 +585,8 @@ int main(int argc, char* argv[]) {
     float master_volume = 0.65f;
     bool reload_shaders_req = false;
     bool reset_req = false;
+    bool palette_manual_override = false;
+    std::optional<dorian::gameplay::SceneId> jump_scene_req;
 
     while (running) {
         SDL_Event ev{};
@@ -353,10 +597,10 @@ int main(int argc, char* argv[]) {
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 switch (ev.key.key) {
                     case SDLK_ESCAPE:
-                        if (slice.journal_open()) {
-                            slice.set_journal_open(false);
-                        } else if (slice.firecraft().active) {
-                            slice.cancel_firecraft();
+                        if (scene_mgr.journal_open()) {
+                            scene_mgr.set_journal_open(false);
+                        } else if (scene_mgr.firecraft_active()) {
+                            scene_mgr.cancel_firecraft();
                         } else {
                             running = false;
                         }
@@ -369,15 +613,19 @@ int main(int argc, char* argv[]) {
                         break;
                     case SDLK_1:
                         frame_params.palette = dorian::render::ActPalette::PrologueMonet;
+                        palette_manual_override = true;
                         break;
                     case SDLK_2:
                         frame_params.palette = dorian::render::ActPalette::Act1WhiteExpanse;
+                        palette_manual_override = true;
                         break;
                     case SDLK_3:
                         frame_params.palette = dorian::render::ActPalette::Act23DhurwinPastel;
+                        palette_manual_override = true;
                         break;
                     case SDLK_4:
                         frame_params.palette = dorian::render::ActPalette::Act5EpilogueDawn;
+                        palette_manual_override = true;
                         break;
                     case SDLK_J:
                         frame_params.crayon_jitter_scale =
@@ -414,10 +662,25 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (jump_scene_req.has_value()) {
+            const auto target = *jump_scene_req;
+            jump_scene_req.reset();
+            scene_mgr.jump_to_scene(target);
+            palette_manual_override = false;
+            std::string swap_err;
+            if (!ensure_scene_gpu_assets(target, swap_err)) {
+                std::cerr << "[dorian] Scene swap error: " << swap_err << '\n';
+            }
+        }
+
         if (reset_req) {
             reset_req = false;
-            slice.reset();
-            presenter.reset_visuals();
+            const auto cur = scene_mgr.active_scene();
+            scene_mgr.jump_to_scene(cur, true);
+            palette_manual_override = false;
+            if (cur == dorian::gameplay::SceneId::PrologueMonetNight) prologue_presenter.reset_visuals();
+            if (cur == dorian::gameplay::SceneId::Act1HollowRavens) act1_presenter.reset_visuals();
+            if (cur == dorian::gameplay::SceneId::Act2Day5Hint) day5_presenter.reset_visuals();
         }
 
         const Uint64 now_ns = SDL_GetTicksNS();
@@ -430,25 +693,46 @@ int main(int argc, char* argv[]) {
         constexpr float dt = static_cast<float>(dorian::core::FixedTimestep::kDefaultFixedDt);
         for (std::uint32_t t = 0; t < ticks; ++t) {
             input_state.advance_frame(action_mask, dt);
-            const auto cues = slice.fixed_update(input_state, dt);
-            presenter.update_visuals(slice, dt);
+            const auto cues = scene_mgr.fixed_update(input_state, dt);
+            if (scene_mgr.scene_changed_this_tick()) {
+                palette_manual_override = false;
+                std::string swap_err;
+                if (!ensure_scene_gpu_assets(scene_mgr.active_scene(), swap_err)) {
+                    std::cerr << "[dorian] Scene transition texture error: " << swap_err << '\n';
+                }
+            }
+            update_active_presenter(dt);
             audio.trigger_cues(cues);
         }
 
-        // Update continuous procedural audio parameters
-        const float fire_dist = (slice.henry_pos().xy() - slice.fire_pos().xy()).length();
-        const float fire_prox =
-            slice.firecraft().lit ? std::clamp(1.0f - fire_dist / 160.0f, 0.0f, 1.0f) : 0.0f;
-        audio.set_ambient(dorian::audio::AmbientAudioParams{
-            slice.wind_exposure(),
-            fire_prox,
-            slice.survival().dread,
-            master_volume,
-        });
+        // Update continuous procedural audio parameters per active scene
+        dorian::audio::AmbientAudioParams amb{};
+        amb.master_volume = master_volume;
+        switch (scene_mgr.active_scene()) {
+            case dorian::gameplay::SceneId::PrologueMonetNight:
+                amb.wind_exposure = 0.18f;
+                amb.fire_proximity = 0.0f;
+                amb.dread_0_to_100 = scene_mgr.prologue().dread();
+                break;
+            case dorian::gameplay::SceneId::Act1HollowRavens:
+                amb.wind_exposure = scene_mgr.act1().wind_exposure();
+                amb.fire_proximity = 0.0f;
+                amb.dread_0_to_100 = scene_mgr.act1().survival().dread;
+                break;
+            case dorian::gameplay::SceneId::Act2Day5Hint: {
+                const auto& d5 = scene_mgr.day5();
+                const float fire_dist = (d5.henry_pos().xy() - d5.fire_pos().xy()).length();
+                amb.wind_exposure = d5.wind_exposure();
+                amb.fire_proximity =
+                    d5.firecraft().lit ? std::clamp(1.0f - fire_dist / 160.0f, 0.0f, 1.0f) : 0.0f;
+                amb.dread_0_to_100 = d5.survival().dread;
+                break;
+            }
+        }
+        audio.set_ambient(amb);
 
         const float alpha = static_cast<float>(timestep.interpolation_alpha());
-        presenter.sync_frame_params(slice, frame_params, alpha);
-        presenter.build_batch(slice, *atlas, batch, alpha);
+        sync_and_build_active(alpha, palette_manual_override);
 
         dorian::render::DebugOverlayFn overlay_fn;
         if (tuner.visible()) {
@@ -458,11 +742,12 @@ int main(int argc, char* argv[]) {
                              Uint32 /*h*/) {
                 tuner.render_overlay(cmd,
                                      swap_tex,
-                                     slice,
+                                     scene_mgr,
                                      frame_params,
                                      master_volume,
                                      reload_shaders_req,
-                                     reset_req);
+                                     reset_req,
+                                     jump_scene_req);
             };
         }
 

@@ -32,7 +32,7 @@ You are engineering ***The Record of Henry Dorian***, a custom **C++20 / SDL3 (`
 ## 4. Build, Test & Visual Verification Commands (Windows)
 - **Build + Run Headless Tests:** `.\scripts\build.ps1 -Test`
 - **Build with AddressSanitizer:** `.\scripts\build.ps1 -Preset windows-debug-asan -Test`
-- **Capture Headless GPU Screenshot:** `.\build\windows-debug\game\henry_dorian.exe --capture-scene <scene_id> --out captures/<name>.png`
+- **Capture Headless GPU Screenshot:** `.\build\windows-debug\henry_dorian.exe --capture-scene <scene_id> --out captures/<name>.png`
 - **Sanitize & Pack Pixel Assets:** `.\tools\art_pipeline\.venv\Scripts\python.exe tools\art_pipeline\sanitize_sprite.py ...`
 
 ## 5. Project Skills (Load On Demand)
@@ -40,3 +40,7 @@ You are engineering ***The Record of Henry Dorian***, a custom **C++20 / SDL3 (`
 - `.agents/skills/tactile-pixel-pastel/SKILL.md` — Palettes, pixel-grid lock, 5-pass shader parameters
 - `.agents/skills/narrative-loom/SKILL.md` — 5-Act beats, Foreshadowing Matrix, Henry & Dhurwin voices
 - `.agents/skills/visual-playtest-gate/SKILL.md` — Headless `--capture-scene` PNG audit workflow
+- `.agents/skills/cpp-security-hardening/SKILL.md` — C++20 memory safety, asset/JSON bounds, supply chain audit
+- `.agents/skills/no-ai-slop/SKILL.md` — Literary prose editing & AI-slop pattern detection
+- `.agents/skills/antislop-code/SKILL.md` — Code comment hygiene (remove generic AI-slop comments)
+- `.agents/skills/ponytail/SKILL.md` & `.agents/skills/tdd/SKILL.md` — YAGNI discipline & vertical-slice TDD

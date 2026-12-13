@@ -86,13 +86,15 @@ bool DebugTuner::wants_keyboard() const noexcept {
 #endif
 }
 
-void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
-                                SDL_GPUTexture* swapchain_tex,
-                                gameplay::Day5Slice& slice,
-                                render::FrameParams& frame_params,
-                                float& master_volume,
-                                bool& out_reload_shaders_requested,
-                                bool& out_reset_requested) noexcept {
+void DebugTuner::render_overlay(
+    SDL_GPUCommandBuffer* cmd,
+    SDL_GPUTexture* swapchain_tex,
+    gameplay::SceneManager& scene_mgr,
+    render::FrameParams& frame_params,
+    float& master_volume,
+    bool& out_reload_shaders_requested,
+    bool& out_reset_requested,
+    std::optional<gameplay::SceneId>& out_jump_scene_requested) noexcept {
 #ifdef DORIAN_ENABLE_IMGUI
     if (!initialized_ || !visible_ || cmd == nullptr || swapchain_tex == nullptr) {
         return;
@@ -103,33 +105,86 @@ void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
     ImGui::NewFrame();
 
     ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(310.0f, 430.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(325.0f, 470.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Dorian Live Tuner (F1)", &visible_)) {
-        auto& s = slice.survival();
-        auto& t = slice.tuning();
-
-        if (ImGui::CollapsingHeader("Survival State (Diegetic)", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::SliderFloat("Warmth", &s.warmth, 0.0f, 100.0f);
-            ImGui::SliderFloat("Stamina", &s.stamina, 0.0f, 100.0f);
-            ImGui::SliderFloat("Hunger", &s.hunger, 0.0f, 100.0f);
-            ImGui::SliderFloat("Dread", &s.dread, 0.0f, 100.0f);
-            ImGui::Text("Bark: %d | Twigs: %d | Collapses: %u",
-                        slice.inventory().birch_bark,
-                        slice.inventory().deadfall_twigs,
-                        s.collapse_count);
-            ImGui::Text("Henry: (%.0f, %.0f, z=%.0f) | Hints: %d/3",
-                        slice.henry_pos().x,
-                        slice.henry_pos().y,
-                        slice.henry_pos().z,
-                        slice.companion().hints_discovered);
+        if (ImGui::CollapsingHeader("Scene Director (Phase 4A)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const auto cur = scene_mgr.active_scene();
+            ImGui::Text("Active: %s | Journal entries: %zu",
+                        std::string(gameplay::scene_id_name(cur)).c_str(),
+                        scene_mgr.narrative().journal().size());
+            if (ImGui::Button("Prologue")) {
+                out_jump_scene_requested = gameplay::SceneId::PrologueMonetNight;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Act I: Hollow")) {
+                out_jump_scene_requested = gameplay::SceneId::Act1HollowRavens;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Act II: Day 5")) {
+                out_jump_scene_requested = gameplay::SceneId::Act2Day5Hint;
+            }
         }
 
-        if (ImGui::CollapsingHeader("True Frost Curves")) {
-            ImGui::SliderFloat("Base Cold /s", &t.base_cold_drain, 0.1f, 3.0f);
-            ImGui::SliderFloat("Ridge Windchill x", &t.exposed_windchill_mult, 1.0f, 4.0f);
-            ImGui::SliderFloat("Fire Warmth /s", &t.fire_warmth_rate, 4.0f, 35.0f);
-            ImGui::SliderFloat("Isolation Dread /s", &t.isolation_dread_rate, 0.0f, 5.0f);
-            ImGui::SliderFloat("Breath Calm /s", &t.deep_breath_dread_calm, 4.0f, 35.0f);
+        if (scene_mgr.active_scene() == gameplay::SceneId::PrologueMonetNight) {
+            const auto& p = scene_mgr.prologue();
+            if (ImGui::CollapsingHeader("Prologue State", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Text("Tires: front=%d rear=%d | Breath=%d",
+                            p.inspected_front_tire() ? 1 : 0,
+                            p.inspected_rear_tire() ? 1 : 0,
+                            p.monet_breath_done() ? 1 : 0);
+                ImGui::Text("Trunk items: %d/3 | Dread: %.1f", p.trunk_items_found(), p.dread());
+                ImGui::Text("Henry: (%.0f, %.0f)", p.henry_pos().x, p.henry_pos().y);
+            }
+        } else if (scene_mgr.active_scene() == gameplay::SceneId::Act1HollowRavens) {
+            auto& a1 = scene_mgr.act1();
+            auto& s = a1.survival();
+            auto& t = a1.tuning();
+            if (ImGui::CollapsingHeader("Act I Survival State", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::SliderFloat("Warmth", &s.warmth, 0.0f, 100.0f);
+                ImGui::SliderFloat("Stamina", &s.stamina, 0.0f, 100.0f);
+                ImGui::SliderFloat("Hunger", &s.hunger, 0.0f, 100.0f);
+                ImGui::SliderFloat("Dread", &s.dread, 0.0f, 100.0f);
+                ImGui::Text("Wraps=%d | Rabbit=%d | ColdFlint=%d",
+                            a1.has_wraps() ? 1 : 0,
+                            a1.rabbit_harvested() ? 1 : 0,
+                            a1.failed_fire_attempted() ? 1 : 0);
+                ImGui::Text("Henry: (%.0f, %.0f, z=%.0f)",
+                            a1.henry_pos().x,
+                            a1.henry_pos().y,
+                            a1.henry_pos().z);
+            }
+            if (ImGui::CollapsingHeader("True Frost Curves")) {
+                ImGui::SliderFloat("Base Cold /s", &t.base_cold_drain, 0.1f, 3.0f);
+                ImGui::SliderFloat("Bare Cold x", &t.bare_state_cold_mult, 1.0f, 3.0f);
+                ImGui::SliderFloat("Ridge Windchill x", &t.exposed_windchill_mult, 1.0f, 4.0f);
+                ImGui::SliderFloat("Isolation Dread /s", &t.isolation_dread_rate, 0.0f, 5.0f);
+            }
+        } else {
+            auto& slice = scene_mgr.day5();
+            auto& s = slice.survival();
+            auto& t = slice.tuning();
+            if (ImGui::CollapsingHeader("Survival State (Diegetic)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::SliderFloat("Warmth", &s.warmth, 0.0f, 100.0f);
+                ImGui::SliderFloat("Stamina", &s.stamina, 0.0f, 100.0f);
+                ImGui::SliderFloat("Hunger", &s.hunger, 0.0f, 100.0f);
+                ImGui::SliderFloat("Dread", &s.dread, 0.0f, 100.0f);
+                ImGui::Text("Bark: %d | Twigs: %d | Collapses: %u",
+                            slice.inventory().birch_bark,
+                            slice.inventory().deadfall_twigs,
+                            s.collapse_count);
+                ImGui::Text("Henry: (%.0f, %.0f, z=%.0f) | Hints: %d/3",
+                            slice.henry_pos().x,
+                            slice.henry_pos().y,
+                            slice.henry_pos().z,
+                            slice.companion().hints_discovered);
+            }
+            if (ImGui::CollapsingHeader("True Frost Curves")) {
+                ImGui::SliderFloat("Base Cold /s", &t.base_cold_drain, 0.1f, 3.0f);
+                ImGui::SliderFloat("Ridge Windchill x", &t.exposed_windchill_mult, 1.0f, 4.0f);
+                ImGui::SliderFloat("Fire Warmth /s", &t.fire_warmth_rate, 4.0f, 35.0f);
+                ImGui::SliderFloat("Isolation Dread /s", &t.isolation_dread_rate, 0.0f, 5.0f);
+                ImGui::SliderFloat("Breath Calm /s", &t.deep_breath_dread_calm, 4.0f, 35.0f);
+            }
         }
 
         if (ImGui::CollapsingHeader("Tactile Pixel-Pastel Shaders", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -150,7 +205,7 @@ void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
                 out_reload_shaders_requested = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Reset Day 5")) {
+            if (ImGui::Button("Reset Scene")) {
                 out_reset_requested = true;
             }
         }
@@ -172,11 +227,12 @@ void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
 #else
     (void)cmd;
     (void)swapchain_tex;
-    (void)slice;
+    (void)scene_mgr;
     (void)frame_params;
     (void)master_volume;
     (void)out_reload_shaders_requested;
     (void)out_reset_requested;
+    (void)out_jump_scene_requested;
 #endif
 }
 

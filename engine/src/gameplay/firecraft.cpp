@@ -37,7 +37,8 @@ FirecraftStepResult step_firecraft(FirecraftState& state,
     }
 
     const bool trembling_alone =
-        !in.dhurwin_guiding && (!in.deep_breath_held || in.warmth < 42.0f || in.dread > 38.0f);
+        in.solo_trembling_lock ||
+        (!in.dhurwin_guiding && (!in.deep_breath_held || in.warmth < 42.0f || in.dread > 38.0f));
 
     const float base_wave = 0.5f + 0.42f * std::sin(state.pulse_phase * kTwoPi);
     const float jitter =
