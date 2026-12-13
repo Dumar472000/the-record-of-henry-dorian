@@ -30,6 +30,7 @@ enum class RenderLayer : std::uint8_t {
     World = 2,
     CrayonEmissive = 3,
     Weather = 4,
+    Ui = 5,
 };
 
 namespace SpriteFlags {
@@ -101,6 +102,7 @@ public:
     [[nodiscard]] BatchSpan world_span() const noexcept { return world_span_; }
     [[nodiscard]] BatchSpan crayon_span() const noexcept { return crayon_span_; }
     [[nodiscard]] BatchSpan weather_span() const noexcept { return weather_span_; }
+    [[nodiscard]] BatchSpan ui_span() const noexcept { return ui_span_; }
 
 private:
     struct SortItem {
@@ -119,6 +121,7 @@ private:
     BatchSpan world_span_{};
     BatchSpan crayon_span_{};
     BatchSpan weather_span_{};
+    BatchSpan ui_span_{};
 };
 
 } // namespace dorian::render
