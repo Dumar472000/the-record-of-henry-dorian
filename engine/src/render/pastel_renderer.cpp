@@ -54,11 +54,16 @@ struct PaperUniforms {
     float survival[4];
 };
 
+struct BlitUniforms {
+    float tint_fade[4];
+};
+
 static_assert(sizeof(SkyUniforms) == 32);
 static_assert(sizeof(SpriteVertUniforms) == 16);
 static_assert(sizeof(CrayonUniforms) == 64);
 static_assert(sizeof(GradeUniforms) == 64);
 static_assert(sizeof(PaperUniforms) == 32);
+static_assert(sizeof(BlitUniforms) == 16);
 
 GradeUniforms palette_uniforms_for(ActPalette pal, const FrameParams& params) noexcept {
     GradeUniforms g{};
@@ -393,6 +398,10 @@ std::optional<PastelRenderer> PastelRenderer::create(const GpuContext& gpu,
     if (!r.paper_albedo_tex_) return std::nullopt;
     r.paper_tooth_tex_ = load_png_texture(r.device_, assets.paper_tooth_png, out_error);
     if (!r.paper_tooth_tex_) return std::nullopt;
+    if (!assets.journal_spread_png.empty() && std::filesystem::exists(assets.journal_spread_png)) {
+        r.journal_spread_tex_ = load_png_texture(r.device_, assets.journal_spread_png, out_error);
+        if (!r.journal_spread_tex_) return std::nullopt;
+    }
 
     r.point_clamp_ = create_sampler(
         r.device_, SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE, out_error);
@@ -497,6 +506,15 @@ bool PastelRenderer::build_pipelines(bool force_recompile,
                                        force_recompile,
                                        out_error);
     if (!grade_fs) return false;
+    auto blit_fs = create_dxil_shader(device_,
+                                      shader_paths_,
+                                      "texture_blit",
+                                      ShaderStage::Fragment,
+                                      1,
+                                      1,
+                                      force_recompile,
+                                      out_error);
+    if (!blit_fs) return false;
     auto paper_fs = create_dxil_shader(device_,
                                        shader_paths_,
                                        "paper_composite",
@@ -522,6 +540,9 @@ bool PastelRenderer::build_pipelines(bool force_recompile,
     next.palette_grade =
         create_fullscreen_pipeline(device_, fs_vs.get(), grade_fs.get(), kInternalFmt, out_error);
     if (!next.palette_grade) return false;
+    next.texture_blit =
+        create_fullscreen_pipeline(device_, fs_vs.get(), blit_fs.get(), kInternalFmt, out_error);
+    if (!next.texture_blit) return false;
     next.paper_present = create_fullscreen_pipeline(
         device_, fs_vs.get(), paper_fs.get(), swapchain_format_, out_error);
     if (!next.paper_present) return false;
@@ -733,6 +754,7 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
     }
 
     // --- Pass 3: Emotional Palette LUT & Warmth Grading -> graded_target_ ---
+    // Plus optional Journal Parchment Spread & crisp 480x270 Diegetic Pixel UI!
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = graded_target_.get();
@@ -740,15 +762,44 @@ void PastelRenderer::encode_scene_passes(SDL_GPUCommandBuffer* cmd,
         target.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, pipelines_.palette_grade.get());
         SDL_SetGPUViewport(pass, &internal_vp);
 
-        const SDL_GPUTextureSamplerBinding scene_bind{crayon_comp_target_.get(), point_clamp_.get()};
-        SDL_BindGPUFragmentSamplers(pass, 0, &scene_bind, 1);
+        if (params.journal_open && journal_spread_tex_) {
+            SDL_BindGPUGraphicsPipeline(pass, pipelines_.texture_blit.get());
+            const SDL_GPUTextureSamplerBinding j_bind{journal_spread_tex_.get(), linear_clamp_.get()};
+            SDL_BindGPUFragmentSamplers(pass, 0, &j_bind, 1);
+            const BlitUniforms u_blit{{1.0f, 1.0f, 1.0f, 0.0f}};
+            SDL_PushGPUFragmentUniformData(cmd, 0, &u_blit, sizeof(u_blit));
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        } else {
+            SDL_BindGPUGraphicsPipeline(pass, pipelines_.palette_grade.get());
+            const SDL_GPUTextureSamplerBinding scene_bind{crayon_comp_target_.get(), point_clamp_.get()};
+            SDL_BindGPUFragmentSamplers(pass, 0, &scene_bind, 1);
+            const GradeUniforms u_grade = palette_uniforms_for(params.palette, params);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &u_grade, sizeof(u_grade));
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        }
 
-        const GradeUniforms u_grade = palette_uniforms_for(params.palette, params);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &u_grade, sizeof(u_grade));
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        // Draw crisp 480x270 diegetic pixel UI (dialogue slips, prompts, rhythm bar, journal ink)
+        const auto ui_span = batch.ui_span();
+        if (ui_span.index_count > 0U && vb_bytes > 0U) {
+            SDL_BindGPUGraphicsPipeline(pass, pipelines_.world_sprites.get());
+            const SpriteVertUniforms u_vp{{static_cast<float>(kInternalWidth),
+                                           static_cast<float>(kInternalHeight),
+                                           0.0f,
+                                           0.0f}};
+            SDL_PushGPUVertexUniformData(cmd, 0, &u_vp, sizeof(u_vp));
+
+            const SDL_GPUBufferBinding vb{vertex_buffer_.get(), 0};
+            const SDL_GPUBufferBinding ib{index_buffer_.get(), 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+
+            const SDL_GPUTextureSamplerBinding atlas_bind{atlas_tex_.get(), point_clamp_.get()};
+            SDL_BindGPUFragmentSamplers(pass, 0, &atlas_bind, 1);
+
+            draw_clamped_span(pass, ui_span);
+        }
         SDL_EndGPURenderPass(pass);
     }
 }
@@ -797,7 +848,8 @@ void PastelRenderer::encode_paper_pass(SDL_GPUCommandBuffer* cmd,
 }
 
 bool PastelRenderer::render_to_swapchain(const SpriteBatchQueue& batch,
-                                         const FrameParams& params) noexcept {
+                                         const FrameParams& params,
+                                         const DebugOverlayFn& debug_overlay) noexcept {
     if (device_ == nullptr || window_ == nullptr) {
         return false;
     }
@@ -820,6 +872,9 @@ bool PastelRenderer::render_to_swapchain(const SpriteBatchQueue& batch,
         const ViewportRect vp =
             compute_integer_viewport(static_cast<int>(swap_w), static_cast<int>(swap_h));
         encode_paper_pass(cmd, swapchain_tex, pipelines_.paper_present.get(), vp, true, params);
+        if (debug_overlay) {
+            debug_overlay(cmd, swapchain_tex, swap_w, swap_h);
+        }
     }
 
     return SDL_SubmitGPUCommandBuffer(cmd);

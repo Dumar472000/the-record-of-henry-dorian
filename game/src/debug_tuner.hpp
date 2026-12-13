@@ -1,0 +1,39 @@
+#pragma once
+
+#include "dorian/gameplay/day5_slice.hpp"
+#include "dorian/render/gpu_context.hpp"
+#include "dorian/render/pastel_renderer.hpp"
+
+#include <SDL3/SDL.h>
+
+namespace dorian::game {
+
+/// Debug-only Dear ImGui live survival/shader tuner toggled with F1 (compiled out in Release).
+class DebugTuner {
+public:
+    DebugTuner() = default;
+    ~DebugTuner();
+
+    DebugTuner(const DebugTuner&) = delete;
+    DebugTuner& operator=(const DebugTuner&) = delete;
+
+    bool init(const render::GpuContext& gpu, SDL_GPUTextureFormat swapchain_format);
+    void shutdown() noexcept;
+
+    void process_event(const SDL_Event& ev) noexcept;
+    void toggle() noexcept { visible_ = !visible_; }
+    [[nodiscard]] bool visible() const noexcept { return visible_; }
+
+    void render_overlay(SDL_GPUCommandBuffer* cmd,
+                        SDL_GPUTexture* swapchain_tex,
+                        gameplay::Day5Slice& slice,
+                        render::FrameParams& frame_params,
+                        float& master_volume,
+                        bool& out_reload_shaders_requested) noexcept;
+
+private:
+    bool initialized_{false};
+    bool visible_{false};
+};
+
+} // namespace dorian::game

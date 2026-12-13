@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(DORIAN_BUILD_TESTS "Build headless doctest unit tests" ON)
 option(DORIAN_ENABLE_ASAN "Enable AddressSanitizer" OFF)
+option(DORIAN_ENABLE_IMGUI "Enable Debug-only Dear ImGui live tuner" ON)
 
 # Helper interface for strict warnings on project-owned targets only
 add_library(dorian_warnings INTERFACE)
@@ -63,9 +64,46 @@ FetchContent_Declare(
     GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7
 )
 
-FetchContent_MakeAvailable(SDL3 nlohmann_json stb)
+# Pinned immutable release tag for single-header miniaudio procedural DSP engine
+FetchContent_Declare(
+    miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG        0.11.25
+    GIT_SHALLOW    TRUE
+)
+
+# Pinned immutable release tag for Debug-only Dear ImGui (SDL3 + SDL_GPU backend)
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG        v1.92.9
+    GIT_SHALLOW    TRUE
+)
+
+FetchContent_MakeAvailable(SDL3 nlohmann_json stb miniaudio)
 add_library(stb_headers INTERFACE)
 target_include_directories(stb_headers SYSTEM INTERFACE ${stb_SOURCE_DIR})
+add_library(miniaudio_headers INTERFACE)
+target_include_directories(miniaudio_headers SYSTEM INTERFACE ${miniaudio_SOURCE_DIR})
+
+set(DORIAN_USE_IMGUI OFF)
+if(DORIAN_ENABLE_IMGUI AND NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    FetchContent_MakeAvailable(imgui)
+    add_library(imgui_sdl3 STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlgpu3.cpp
+    )
+    target_include_directories(imgui_sdl3 SYSTEM PUBLIC
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+    )
+    target_link_libraries(imgui_sdl3 PUBLIC SDL3::SDL3-static)
+    set(DORIAN_USE_IMGUI ON)
+endif()
 if(DORIAN_BUILD_TESTS)
     # doctest v2.4.11 declares cmake_minimum_required(VERSION 3.0); allow CMake 4.x compatibility
     set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -90,10 +128,15 @@ add_library(dorian_core STATIC
     engine/src/assets/sprite_atlas.cpp
     engine/src/core/fixed_timestep.cpp
     engine/src/core/rng.cpp
+    engine/src/gameplay/companion.cpp
+    engine/src/gameplay/day5_slice.cpp
+    engine/src/gameplay/firecraft.cpp
+    engine/src/gameplay/survival.cpp
     engine/src/input/input_state.cpp
     engine/src/narrative/narrative_state.cpp
     engine/src/persistence/save_system.cpp
     engine/src/physics/oblique_world.cpp
+    engine/src/render/pixel_ui.cpp
     engine/src/render/sprite_batch.cpp
 )
 target_include_directories(dorian_core PUBLIC
@@ -104,8 +147,9 @@ target_link_libraries(dorian_core
     PRIVATE dorian_warnings
 )
 
-# --- 2. GPU & Platform Shell (SDL3 + SDL_GPU) ---
+# --- 2. GPU & Platform Shell (SDL3 + SDL_GPU + miniaudio) ---
 add_library(dorian_gpu STATIC
+    engine/src/audio/audio_engine.cpp
     engine/src/render/gpu_context.cpp
     engine/src/render/pastel_renderer.cpp
     engine/src/render/shader_compiler.cpp
@@ -116,7 +160,7 @@ target_include_directories(dorian_gpu PUBLIC
 )
 target_link_libraries(dorian_gpu
     PUBLIC  dorian_core SDL3::SDL3-static
-    PRIVATE stb_headers dorian_warnings
+    PRIVATE stb_headers miniaudio_headers dorian_warnings
 )
 target_compile_definitions(dorian_gpu PRIVATE
     DORIAN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
@@ -131,6 +175,7 @@ set(DORIAN_SHADER_SOURCES
     game/shaders/watercolor_sky.frag.hlsl
     game/shaders/crayon_pastel.frag.hlsl
     game/shaders/palette_grade.frag.hlsl
+    game/shaders/texture_blit.frag.hlsl
     game/shaders/paper_composite.frag.hlsl
 )
 set(DORIAN_SHADER_OUTPUTS "")
@@ -160,12 +205,17 @@ endif()
 
 # --- 3. Game Executable: The Record of Henry Dorian ---
 add_executable(henry_dorian
-    game/src/campfire_scene.cpp
+    game/src/day5_presenter.cpp
+    game/src/debug_tuner.cpp
     game/src/main.cpp
 )
 target_link_libraries(henry_dorian
     PRIVATE dorian_gpu dorian_warnings
 )
+if(DORIAN_USE_IMGUI)
+    target_link_libraries(henry_dorian PRIVATE imgui_sdl3)
+    target_compile_definitions(henry_dorian PRIVATE DORIAN_ENABLE_IMGUI=1)
+endif()
 target_compile_definitions(henry_dorian PRIVATE
     DORIAN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
@@ -185,6 +235,9 @@ if(DORIAN_BUILD_TESTS)
         engine/tests/test_input_and_events.cpp
         engine/tests/test_narrative_and_save.cpp
         engine/tests/test_sprite_batch.cpp
+        engine/tests/test_survival.cpp
+        engine/tests/test_firecraft_and_companion.cpp
+        engine/tests/test_day5_slice.cpp
     )
     target_link_libraries(dorian_core_tests
         PRIVATE dorian_core doctest::doctest dorian_warnings

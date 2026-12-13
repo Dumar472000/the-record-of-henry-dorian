@@ -59,6 +59,7 @@ void SpriteBatchQueue::clear() noexcept {
     world_span_ = {};
     crayon_span_ = {};
     weather_span_ = {};
+    ui_span_ = {};
 }
 
 void SpriteBatchQueue::push(const SpriteDrawCommand& cmd) {
@@ -143,10 +144,15 @@ void SpriteBatchQueue::build(math::Vec2 camera_pos) noexcept {
     world_span_ = {};
     crayon_span_ = {};
     weather_span_ = {};
+    ui_span_ = {};
 
     std::sort(items_.begin(), items_.end(), [](const SortItem& a, const SortItem& b) {
         if (a.layer != b.layer) {
             return a.layer < b.layer;
+        }
+        // UI elements strictly preserve submission order (shadow -> fill -> border -> text)
+        if (a.layer == static_cast<std::uint8_t>(RenderLayer::Ui)) {
+            return a.order < b.order;
         }
         // Terrain tiles sort by elevation ascending first so higher ledges cleanly overlap lower snow
         if (a.layer == static_cast<std::uint8_t>(RenderLayer::TerrainGround)) {
@@ -198,6 +204,15 @@ void SpriteBatchQueue::build(math::Vec2 camera_pos) noexcept {
     }
     weather_span_.index_count =
         static_cast<std::uint32_t>(indices_.size()) - weather_span_.first_index;
+
+    // Emit Ui span in screen-pixel space (camera-independent crisp 480x270 overlay)
+    ui_span_.first_index = static_cast<std::uint32_t>(indices_.size());
+    for (const auto& item : items_) {
+        if (item.layer == static_cast<std::uint8_t>(RenderLayer::Ui)) {
+            emit_quad(item.cmd, 0.0f, 0.0f);
+        }
+    }
+    ui_span_.index_count = static_cast<std::uint32_t>(indices_.size()) - ui_span_.first_index;
 }
 
 } // namespace dorian::render

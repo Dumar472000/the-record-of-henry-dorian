@@ -1,0 +1,168 @@
+#include "debug_tuner.hpp"
+
+#ifdef DORIAN_ENABLE_IMGUI
+#ifdef _MSC_VER
+#pragma warning(push, 0)
+#endif
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlgpu3.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+#endif
+
+namespace dorian::game {
+
+DebugTuner::~DebugTuner() {
+    shutdown();
+}
+
+bool DebugTuner::init(const render::GpuContext& gpu, SDL_GPUTextureFormat swapchain_format) {
+#ifdef DORIAN_ENABLE_IMGUI
+    if (initialized_ || gpu.device() == nullptr || gpu.window() == nullptr) {
+        return initialized_;
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+
+    if (!ImGui_ImplSDL3_InitForSDLGPU(gpu.window())) {
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    ImGui_ImplSDLGPU3_InitInfo init_info{};
+    init_info.Device = gpu.device();
+    init_info.ColorTargetFormat = swapchain_format;
+    init_info.MSAASamples = SDL_GPU_SAMPLECOUNT_1;
+    if (!ImGui_ImplSDLGPU3_Init(&init_info)) {
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    initialized_ = true;
+    return true;
+#else
+    (void)gpu;
+    (void)swapchain_format;
+    return false;
+#endif
+}
+
+void DebugTuner::shutdown() noexcept {
+#ifdef DORIAN_ENABLE_IMGUI
+    if (initialized_) {
+        ImGui_ImplSDLGPU3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        initialized_ = false;
+    }
+#endif
+}
+
+void DebugTuner::process_event(const SDL_Event& ev) noexcept {
+#ifdef DORIAN_ENABLE_IMGUI
+    if (initialized_ && visible_) {
+        ImGui_ImplSDL3_ProcessEvent(&ev);
+    }
+#else
+    (void)ev;
+#endif
+}
+
+void DebugTuner::render_overlay(SDL_GPUCommandBuffer* cmd,
+                                SDL_GPUTexture* swapchain_tex,
+                                gameplay::Day5Slice& slice,
+                                render::FrameParams& frame_params,
+                                float& master_volume,
+                                bool& out_reload_shaders_requested) noexcept {
+#ifdef DORIAN_ENABLE_IMGUI
+    if (!initialized_ || !visible_ || cmd == nullptr || swapchain_tex == nullptr) {
+        return;
+    }
+
+    ImGui_ImplSDLGPU3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+
+    ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(310.0f, 430.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Dorian Live Tuner (F1)", &visible_)) {
+        auto& s = slice.survival();
+        auto& t = slice.tuning();
+
+        if (ImGui::CollapsingHeader("Survival State (Diegetic)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::SliderFloat("Warmth", &s.warmth, 0.0f, 100.0f);
+            ImGui::SliderFloat("Stamina", &s.stamina, 0.0f, 100.0f);
+            ImGui::SliderFloat("Hunger", &s.hunger, 0.0f, 100.0f);
+            ImGui::SliderFloat("Dread", &s.dread, 0.0f, 100.0f);
+            ImGui::Text("Bark: %d | Twigs: %d | Collapses: %u",
+                        slice.inventory().birch_bark,
+                        slice.inventory().deadfall_twigs,
+                        s.collapse_count);
+            ImGui::Text("Henry: (%.0f, %.0f, z=%.0f) | Hints: %d/3",
+                        slice.henry_pos().x,
+                        slice.henry_pos().y,
+                        slice.henry_pos().z,
+                        slice.companion().hints_discovered);
+        }
+
+        if (ImGui::CollapsingHeader("True Frost Curves")) {
+            ImGui::SliderFloat("Base Cold /s", &t.base_cold_drain, 0.1f, 3.0f);
+            ImGui::SliderFloat("Ridge Windchill x", &t.exposed_windchill_mult, 1.0f, 4.0f);
+            ImGui::SliderFloat("Fire Warmth /s", &t.fire_warmth_rate, 4.0f, 35.0f);
+            ImGui::SliderFloat("Isolation Dread /s", &t.isolation_dread_rate, 0.0f, 5.0f);
+            ImGui::SliderFloat("Breath Calm /s", &t.deep_breath_dread_calm, 4.0f, 35.0f);
+        }
+
+        if (ImGui::CollapsingHeader("Tactile Pixel-Pastel Shaders", ImGuiTreeNodeFlags_DefaultOpen)) {
+            int pal = static_cast<int>(frame_params.palette);
+            const char* kPalNames[] = {
+                "Prologue: Monet Night",
+                "Act I: White Expanse",
+                "Acts II-III: Dhurwin Pastel",
+                "Act V: Epilogue Dawn",
+            };
+            if (ImGui::Combo("Act LUT", &pal, kPalNames, 4)) {
+                frame_params.palette = static_cast<render::ActPalette>(pal);
+            }
+            ImGui::SliderFloat("Paper Opacity", &frame_params.paper_opacity, 0.06f, 0.24f);
+            ImGui::SliderFloat("Crayon Boil", &frame_params.crayon_jitter_scale, 0.0f, 1.5f);
+            ImGui::SliderFloat("Master Audio", &master_volume, 0.0f, 1.0f);
+            if (ImGui::Button("Reload HLSL (F5)")) {
+                out_reload_shaders_requested = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reset Day 5")) {
+                slice.reset();
+            }
+        }
+    }
+    ImGui::End();
+
+    ImGui::Render();
+    ImDrawData* draw_data = ImGui::GetDrawData();
+    ImGui_ImplSDLGPU3_PrepareDrawData(draw_data, cmd);
+
+    SDL_GPUColorTargetInfo target{};
+    target.texture = swapchain_tex;
+    target.load_op = SDL_GPU_LOADOP_LOAD;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+    ImGui_ImplSDLGPU3_RenderDrawData(draw_data, cmd, pass);
+    SDL_EndGPURenderPass(pass);
+#else
+    (void)cmd;
+    (void)swapchain_tex;
+    (void)slice;
+    (void)frame_params;
+    (void)master_volume;
+    (void)out_reload_shaders_requested;
+#endif
+}
+
+} // namespace dorian::game

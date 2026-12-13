@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@ struct PastelAssetPaths {
     std::filesystem::path watercolor_sky_png;
     std::filesystem::path paper_albedo_png;
     std::filesystem::path paper_tooth_png;
+    std::filesystem::path journal_spread_png; // Optional: open sketchbook UI background
 };
 
 struct FrameParams {
@@ -46,12 +48,17 @@ struct FrameParams {
     float crayon_jitter_scale{1.0f};  // Accessibility reduced-motion toggle (0..1)
     float warmth{80.0f};              // 0..100 (frost crystals appear < 35)
     float dread{10.0f};               // 0..100 (charcoal tremor appears > 50)
+    bool journal_open{false};
+    float collapse_fade{0.0f};        // 0..1 soft watercolor fade-to-cream on collapse
 };
+
+using DebugOverlayFn =
+    std::function<void(SDL_GPUCommandBuffer*, SDL_GPUTexture*, Uint32, Uint32)>;
 
 /// 5-Pass "Tactile Pixel-Pastel" SDL_GPU Renderer with F5 HLSL hot-reload and offscreen PNG export.
 class PastelRenderer {
 public:
-    static constexpr std::uint32_t kMaxBatchSprites = 4096U;
+    static constexpr std::uint32_t kMaxBatchSprites = 8192U;
 
     [[nodiscard]] static std::optional<PastelRenderer> create(const GpuContext& gpu,
                                                               const PastelAssetPaths& assets,
@@ -67,7 +74,14 @@ public:
     bool reload_shaders(std::string& out_error);
 
     /// Renders all 5 passes and presents integer-scaled to the window swapchain.
-    bool render_to_swapchain(const SpriteBatchQueue& batch, const FrameParams& params) noexcept;
+    /// Optional debug_overlay runs after Pass 4 (Debug-only Dear ImGui live tuner).
+    bool render_to_swapchain(const SpriteBatchQueue& batch,
+                             const FrameParams& params,
+                             const DebugOverlayFn& debug_overlay = {}) noexcept;
+
+    [[nodiscard]] SDL_GPUTextureFormat swapchain_format() const noexcept {
+        return swapchain_format_;
+    }
 
     /// Renders all 5 passes into an offscreen RGBA8 texture (480*scale x 270*scale) and saves PNG.
     bool capture_to_png(const SpriteBatchQueue& batch,
@@ -83,6 +97,7 @@ private:
         GpuGraphicsPipeline crayon_sprites;
         GpuGraphicsPipeline crayon_composite;
         GpuGraphicsPipeline palette_grade;
+        GpuGraphicsPipeline texture_blit;
         GpuGraphicsPipeline paper_present;
         GpuGraphicsPipeline paper_capture;
     };
@@ -116,6 +131,7 @@ private:
     GpuTexture sky_tex_;
     GpuTexture paper_albedo_tex_;
     GpuTexture paper_tooth_tex_;
+    GpuTexture journal_spread_tex_;
 
     // Samplers
     GpuSampler point_clamp_;
