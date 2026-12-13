@@ -142,9 +142,11 @@ void Day5Slice::reset() {
         {2U, {638.0f, 178.0f, 36.0f}, false, true},  // High ridge lookout cairn
     }};
 
-    narrative_ = narrative::NarrativeState{};
-    narrative_.set_act(narrative::StoryAct::ActII_TheHint);
-    narrative_.record_journal_entry(narrative::JournalEntry{
+    if (external_narrative_ == nullptr) {
+        narrative_ = narrative::NarrativeState{};
+    }
+    active_narrative().set_act(narrative::StoryAct::ActII_TheHint);
+    active_narrative().record_journal_entry(narrative::JournalEntry{
         "day5_morning",
         narrative::StoryAct::ActII_TheHint,
         "Day Five - Pine Basin",
@@ -322,8 +324,8 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
     if (comp_res.discovered_hint_id >= 0) {
         cues.hint_chime = true;
         if (comp_res.discovered_hint_id == 0) {
-            narrative_.set_flag("day5_hint_stump", true);
-            narrative_.record_journal_entry(narrative::JournalEntry{
+            active_narrative().set_flag("day5_hint_stump", true);
+            active_narrative().record_journal_entry(narrative::JournalEntry{
                 "day5_the_hint",
                 narrative::StoryAct::ActII_TheHint,
                 "The Hint",
@@ -333,17 +335,17 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
             });
             show_speech("Henry", "Chalk on wet bark. Pointing up the steps.", 4.5f);
         } else if (comp_res.discovered_hint_id == 1) {
-            narrative_.set_flag("day5_hint_cairn", true);
+            active_narrative().set_flag("day5_hint_cairn", true);
             show_speech("Henry", "Four stones stacked in a gale. Fresh snow around them.", 4.0f);
         } else {
-            narrative_.set_flag("day5_ridge_lookout", true);
+            active_narrative().set_flag("day5_ridge_lookout", true);
             show_speech("Henry", "The whole valley drops away into mist from up here.", 4.5f);
         }
     }
 
     if (comp_res.met_dhurwin) {
         cues.dhurwin_chime = true;
-        narrative_.set_flag("met_dhurwin", true);
+        active_narrative().set_flag("met_dhurwin", true);
         show_speech("Dhurwin",
                     "Easy, friend. Step out of the wind before your fingers lock.",
                     5.0f);
@@ -411,7 +413,7 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
             const auto fres = step_firecraft(firecraft_, inventory_, fin, dt_sec);
             if (fres.failed_trembling) {
                 cues.flint_fail = true;
-                narrative_.set_flag("day5_failed_solo_fire", true);
+                active_narrative().set_flag("day5_failed_solo_fire", true);
                 show_speech("Henry", "My fingers won't bend around the flint.", 4.0f);
             } else if (fres.spark_hit) {
                 cues.flint_spark = true;
@@ -421,8 +423,8 @@ Day5AudioCues Day5Slice::fixed_update(const input::InputState& input, float dt_s
             } else if (fres.ignited) {
                 cues.fire_ignited = true;
                 survival_.last_shelter_pos = {fire_pos_.x - 24.0f, fire_pos_.y + 8.0f, fire_pos_.z};
-                narrative_.set_flag("day5_first_fire_lit", true);
-                narrative_.record_journal_entry(narrative::JournalEntry{
+                active_narrative().set_flag("day5_first_fire_lit", true);
+                active_narrative().record_journal_entry(narrative::JournalEntry{
                     "day5_first_fire",
                     narrative::StoryAct::ActII_TheHint,
                     "Dhurwin Mulyall",

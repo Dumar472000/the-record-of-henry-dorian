@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dorian/gameplay/day5_slice.hpp"
+#include "dorian/gameplay/audio_cues.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -29,7 +29,7 @@ public:
     void shutdown() noexcept;
 
     void set_ambient(const AmbientAudioParams& params) noexcept;
-    void trigger_cues(const gameplay::Day5AudioCues& cues) noexcept;
+    void trigger_cues(const gameplay::GameplayAudioCues& cues) noexcept;
 
     [[nodiscard]] bool active() const noexcept { return active_; }
 

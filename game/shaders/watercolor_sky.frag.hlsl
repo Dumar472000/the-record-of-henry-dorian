@@ -49,8 +49,9 @@ float4 main(PSIn input) : SV_Target0 {
     float t = uTimeParallax.x;
     float bleed = uTimeParallax.w;
 
-    // Gentle camera parallax on distant alpine watercolor peaks
-    float2 base_uv = input.uv + float2(uTimeParallax.y * 0.00018, uTimeParallax.z * 0.00012);
+    // Gentle bounded camera parallax on distant alpine watercolor peaks (zero edge-clamp smear)
+    float2 parallax = clamp(float2(uTimeParallax.y * 0.00016, uTimeParallax.z * 0.00010), 0.0, 0.10);
+    float2 base_uv = input.uv * float2(0.88, 0.90) + parallax;
 
     // 2-octave Simplex wet-edge pigment displacement
     float n1 = fbm2(base_uv * float2(5.5, 4.0) + float2(t * 0.035, 0.0));

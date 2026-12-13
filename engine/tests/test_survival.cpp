@@ -77,3 +77,45 @@ TEST_CASE("DeepBreath and Dhurwin calm Dread while collapse safely wakes Henry a
     CHECK(state.warmth == doctest::Approx(tuning.collapse_wake_warmth));
     CHECK(state.frost_tremor_sec > 0.0f);
 }
+
+TEST_CASE("Act I bare state accelerates cold drain by 1.6x and makeshift wraps cut exposed windchill by 45%") {
+    using dorian::gameplay::SurvivalContext;
+    using dorian::gameplay::SurvivalState;
+    using dorian::gameplay::SurvivalTuning;
+    using dorian::physics::TileFlag;
+
+    const SurvivalTuning tuning{};
+    SurvivalState normal{};
+    SurvivalState bare{};
+    SurvivalState exposed_unwrapped{};
+    SurvivalState exposed_wrapped{};
+    normal.warmth = 80.0f;
+    bare.warmth = 80.0f;
+    exposed_unwrapped.warmth = 80.0f;
+    exposed_wrapped.warmth = 80.0f;
+
+    SurvivalContext ctx_normal{};
+    SurvivalContext ctx_bare{};
+    ctx_bare.bare_state = true;
+
+    SurvivalContext ctx_exposed{};
+    ctx_exposed.tile_flags = static_cast<std::uint8_t>(TileFlag::ExposedRidge);
+    SurvivalContext ctx_wrapped = ctx_exposed;
+    ctx_wrapped.has_wraps = true;
+
+    for (int i = 0; i < 600; ++i) { // 10 seconds at 60 Hz
+        (void)dorian::gameplay::step_survival(normal, ctx_normal, tuning, 1.0f / 60.0f);
+        (void)dorian::gameplay::step_survival(bare, ctx_bare, tuning, 1.0f / 60.0f);
+        (void)dorian::gameplay::step_survival(exposed_unwrapped, ctx_exposed, tuning, 1.0f / 60.0f);
+        (void)dorian::gameplay::step_survival(exposed_wrapped, ctx_wrapped, tuning, 1.0f / 60.0f);
+    }
+
+    const float normal_loss = 80.0f - normal.warmth;
+    const float bare_loss = 80.0f - bare.warmth;
+    CHECK(bare_loss == doctest::Approx(normal_loss * tuning.bare_state_cold_mult).epsilon(0.02f));
+
+    const float unwrapped_loss = 80.0f - exposed_unwrapped.warmth;
+    const float wrapped_loss = 80.0f - exposed_wrapped.warmth;
+    CHECK(wrapped_loss == doctest::Approx(unwrapped_loss * (1.0f - tuning.wraps_windchill_reduction)).epsilon(0.02f));
+    CHECK(wrapped_loss > normal_loss);
+}

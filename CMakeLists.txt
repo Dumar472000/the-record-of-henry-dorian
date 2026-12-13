@@ -128,9 +128,12 @@ add_library(dorian_core STATIC
     engine/src/assets/sprite_atlas.cpp
     engine/src/core/fixed_timestep.cpp
     engine/src/core/rng.cpp
+    engine/src/gameplay/act1_hollow_scene.cpp
     engine/src/gameplay/companion.cpp
     engine/src/gameplay/day5_slice.cpp
     engine/src/gameplay/firecraft.cpp
+    engine/src/gameplay/prologue_scene.cpp
+    engine/src/gameplay/scene_manager.cpp
     engine/src/gameplay/survival.cpp
     engine/src/input/input_state.cpp
     engine/src/narrative/narrative_state.cpp
@@ -205,9 +208,11 @@ endif()
 
 # --- 3. Game Executable: The Record of Henry Dorian ---
 add_executable(henry_dorian
+    game/src/act1_presenter.cpp
     game/src/day5_presenter.cpp
     game/src/debug_tuner.cpp
     game/src/main.cpp
+    game/src/prologue_presenter.cpp
 )
 target_link_libraries(henry_dorian
     PRIVATE dorian_gpu dorian_warnings
@@ -238,6 +243,7 @@ if(DORIAN_BUILD_TESTS)
         engine/tests/test_survival.cpp
         engine/tests/test_firecraft_and_companion.cpp
         engine/tests/test_day5_slice.cpp
+        engine/tests/test_phase4a_scenes.cpp
     )
     target_link_libraries(dorian_core_tests
         PRIVATE dorian_core doctest::doctest dorian_warnings

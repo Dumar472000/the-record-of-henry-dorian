@@ -56,6 +56,27 @@ TEST_CASE("Firecraft fails when Henry is alone and trembling, then ignites with 
     CHECK(inv.deadfall_twigs == 0);
 }
 
+TEST_CASE("Act I solo trembling lock prevents lighting sticks alone even while holding deep breath") {
+    dorian::gameplay::ForageInventory inv{1, 1};
+    dorian::gameplay::FirecraftState fire{};
+    REQUIRE(dorian::gameplay::begin_firecraft(fire, inv));
+
+    dorian::gameplay::FirecraftInput act1_attempt{};
+    act1_attempt.deep_breath_held = true;
+    act1_attempt.dhurwin_guiding = false;
+    act1_attempt.solo_trembling_lock = true;
+    act1_attempt.strike_just_pressed = true;
+    act1_attempt.warmth = 68.0f;
+    act1_attempt.dread = 18.0f;
+
+    const auto res = dorian::gameplay::step_firecraft(fire, inv, act1_attempt, 1.0f / 60.0f);
+    CHECK(res.failed_trembling);
+    CHECK(fire.failed_solo_attempt);
+    CHECK_FALSE(fire.lit);
+    CHECK_FALSE(fire.active);
+    CHECK(inv.has_tinder());
+}
+
 TEST_CASE("Hints unlock Dhurwin, Call Dhurwin gives contextual aid, and pastel dust fades in 3s") {
     dorian::gameplay::CompanionState comp{};
     comp.pos = {420.0f, 200.0f, 24.0f};

@@ -73,6 +73,11 @@ public:
     /// Recompiles all HLSL passes via DXC and atomically swaps pipelines on success.
     bool reload_shaders(std::string& out_error);
 
+    /// Loads and atomically swaps the active sprite atlas and Monet watercolor sky textures.
+    bool set_scene_textures(const std::filesystem::path& sprite_atlas_png,
+                            const std::filesystem::path& watercolor_sky_png,
+                            std::string& out_error);
+
     /// Renders all 5 passes and presents integer-scaled to the window swapchain.
     /// Optional debug_overlay runs after Pass 4 (Debug-only Dear ImGui live tuner).
     bool render_to_swapchain(const SpriteBatchQueue& batch,
