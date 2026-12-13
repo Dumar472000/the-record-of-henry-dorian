@@ -79,6 +79,11 @@ endif()
 # --- 1. Headless Engine Core (ZERO SDL3 / GPU dependencies) ---
 add_library(dorian_core STATIC
     engine/src/core/fixed_timestep.cpp
+    engine/src/core/rng.cpp
+    engine/src/input/input_state.cpp
+    engine/src/narrative/narrative_state.cpp
+    engine/src/persistence/save_system.cpp
+    engine/src/physics/oblique_world.cpp
 )
 target_include_directories(dorian_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
@@ -114,6 +119,11 @@ if(DORIAN_BUILD_TESTS)
     add_executable(dorian_core_tests
         engine/tests/test_main.cpp
         engine/tests/test_fixed_timestep.cpp
+        engine/tests/test_rng_and_math.cpp
+        engine/tests/test_ecs.cpp
+        engine/tests/test_oblique_world.cpp
+        engine/tests/test_input_and_events.cpp
+        engine/tests/test_narrative_and_save.cpp
     )
     target_link_libraries(dorian_core_tests
         PRIVATE dorian_core doctest::doctest dorian_warnings
